@@ -261,13 +261,29 @@ module Documents
             expense_id: document_id, document_id:, filing_country: 'NL', vendor: 'Café Central',
             description: 'Café Central - Lunch', net_price_cents: 2000, tax_amount_cents: 420, tax_description: 'BTW 21%',
             currency: 'EUR', incurred_on: Date.new(2026, 8, 9), supplier_country_code: 'NL', reverse_charge: false,
-            payment_reference: 'R-1234'
+            payment_reference: 'R-1234', untaxed_cents: nil
           )
         end
 
         it 'books a total-only receipt as net with zero tax' do
           expect(draft(scanned(net_amount: nil, tax_amount: nil, total_amount: 12.5)))
             .to include(net_price_cents: 1250, tax_amount_cents: 0)
+        end
+
+        # Subtotal 63.50 (20% VAT: 10.58), a 6.35 tip, total 69.85.
+        it 'keeps the part no tax was charged on, in the net, only when the figures add up' do
+          tip = { total_amount: 69.85, tax_amount: 10.58, untaxed_amount: 6.35 }
+
+          expect(draft(scanned(**tip, net_amount: 59.27))).to include(net_price_cents: 5927, tax_amount_cents: 1058, untaxed_cents: 635)
+          # The net the tax was charged on: the untaxed part added back.
+          expect(draft(scanned(**tip, net_amount: 52.92))).to include(net_price_cents: 5927, untaxed_cents: 635)
+          expect(draft(scanned(**tip, net_amount: 50.00))).to include(net_price_cents: 5000, untaxed_cents: nil)
+          expect(draft(scanned(**tip, net_amount: 59.27, untaxed_amount: 70.0))).to include(untaxed_cents: nil)
+          expect(draft(scanned(**tip, net_amount: 59.27, untaxed_amount: 0))).to include(untaxed_cents: 0)
+          expect(draft(scanned(net_amount: nil, tax_amount: nil, total_amount: 12.5, untaxed_amount: 2.0)))
+            .to include(net_price_cents: 1250, tax_amount_cents: 0, untaxed_cents: nil)
+          expect(draft(scanned(total_amount: -69.85, net_amount: -59.27, tax_amount: -10.58, untaxed_amount: -6.35)))
+            .to include(net_price_cents: -5927, untaxed_cents: -635)
         end
 
         # A draft's currency is three letters: whatever else the model read

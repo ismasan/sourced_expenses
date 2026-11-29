@@ -12,6 +12,7 @@ module UI
       div(class: 'review-form__row') do
         field('Net amount (cents)') { f.number_field :net_price_cents, step: 1 }
         field('VAT amount (cents)') { f.number_field :tax_amount_cents, step: 1 }
+        field('Of the net, no VAT on (cents)') { f.number_field :untaxed_cents, step: 1 }
         field('Currency') { f.text_field :currency, maxlength: 3, placeholder: 'EUR' }
       end
       field('VAT description') { f.text_field :tax_description, placeholder: 'BTW 21%' }

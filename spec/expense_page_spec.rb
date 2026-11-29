@@ -122,6 +122,19 @@ module Expenses
         expect(saved.payload).to have_attributes(expense_id:, net_price_cents: 2000, payment_reference: nil)
       end
 
+      it 'files it with its untaxed part, or none when that field is left empty' do
+        at(*reviewed)
+        form = { expense_id:, description: 'Lunch', net_price_cents: '5927', tax_amount_cents: '1058', tax_description: 'VAT',
+                 currency: 'GBP', incurred_on: '2026-08-09', supplier_country_code: 'GB', reverse_charge: '0', payment_reference: '' }
+        saved = lambda do |untaxed|
+          post '/commands', command: { type: Expense::SaveExpense.type, _cid: 'x', payload: { **form, untaxed_cents: untaxed } }
+          store.read_all(limit: 10_000).to_a.reverse.find { it.is_a?(Expense::SaveExpense) }
+        end
+
+        expect(saved.call('635').payload.untaxed_cents).to eq(635)
+        expect(saved.call('').payload.untaxed_cents).to be_nil
+      end
+
       it 'shows a filed expense with its VAT treatment and total on its way, no longer to scan again' do
         body = at(*reviewed, save)
 

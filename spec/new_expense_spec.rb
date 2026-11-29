@@ -47,6 +47,11 @@ RSpec.describe UI::Components::NewExpenseForm do
     expect(last_response.body).to match(/window\.location|redirect/)
   end
 
+  it 'enters one with its untaxed part left empty as none' do
+    expect { enter(untaxed_cents: '') }.to change { entered.size }.by(1)
+    expect(entered.last.payload.untaxed_cents).to be_nil
+  end
+
   it 'refuses a form missing what an expense needs, entering nothing' do
     expect { enter(description: '', currency: 'pounds') }.not_to(change { entered.size })
 

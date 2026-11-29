@@ -49,7 +49,9 @@ module Expenses
 
     # The form's fields, which SaveExpense files: all of them optional in a
     # draft, as a scan may read none of them.
-    DRAFT = %i[description net_price_cents tax_amount_cents tax_description currency incurred_on
+    # +untaxed_cents+: the part of the net no VAT was charged on (a tip, a
+    # deposit, a zero-rated line), so the VAT is a rate of the rest.
+    DRAFT = %i[description net_price_cents tax_amount_cents untaxed_cents tax_description currency incurred_on
                supplier_country_code reverse_charge payment_reference].freeze
 
     # ---- States ----
@@ -78,6 +80,7 @@ module Expenses
       attribute :description, Types::String.nullable.default(nil)
       attribute :net_price_cents, Types::Integer.nullable.default(nil)
       attribute :tax_amount_cents, Types::Integer.nullable.default(nil)
+      attribute :untaxed_cents, Types::Integer.nullable.default(nil)
       attribute :tax_description, Types::String.nullable.default(nil)
       attribute :currency, CurrencyCode.nullable.default(nil)
       attribute :incurred_on, Types::Date.nullable.default(nil)
@@ -95,6 +98,7 @@ module Expenses
       attribute :description, Types::String.present
       attribute :net_price_cents, Integer
       attribute :tax_amount_cents, Types::Integer.default(0)
+      attribute :untaxed_cents, Types::Integer.nullable.default(nil)
       attribute :tax_description, Types::String.nullable.default(nil)
       attribute :currency, CurrencyCode
       attribute :incurred_on, Date
@@ -108,6 +112,7 @@ module Expenses
       attribute :description, Types::String.present
       attribute :net_price_cents, Integer
       attribute :tax_amount_cents, Types::Integer.default(0)
+      attribute :untaxed_cents, Types::Integer.nullable.default(nil)
       attribute :tax_description, Types::String.nullable
       attribute :currency, CurrencyCode
       attribute :incurred_on, Date
@@ -242,6 +247,7 @@ module Expenses
       attribute :description, Types::String.nullable
       attribute :net_price_cents, Types::Integer.nullable
       attribute :tax_amount_cents, Types::Integer.nullable
+      attribute :untaxed_cents, Types::Integer.nullable.default(nil)
       attribute :tax_description, Types::String.nullable
       attribute :currency, Types::String.nullable
       attribute :incurred_on, Types::Date.nullable
@@ -257,6 +263,7 @@ module Expenses
       attribute :description, Types::String.nullable
       attribute :net_price_cents, Types::Integer.nullable
       attribute :tax_amount_cents, Types::Integer.nullable
+      attribute :untaxed_cents, Types::Integer.nullable.default(nil)
       attribute :tax_description, Types::String.nullable
       attribute :currency, Types::String.nullable
       attribute :incurred_on, Types::Date.nullable
@@ -312,6 +319,7 @@ module Expenses
       attribute :description, String
       attribute :net_price_cents, Integer
       attribute :tax_amount_cents, Integer
+      attribute :untaxed_cents, Types::Integer.nullable.default(nil)
       attribute :tax_description, Types::String.nullable
       attribute :currency, String
       attribute :incurred_on, Date
@@ -329,6 +337,7 @@ module Expenses
       attribute :description, String
       attribute :net_price_cents, Integer
       attribute :tax_amount_cents, Integer
+      attribute :untaxed_cents, Types::Integer.nullable.default(nil)
       attribute :tax_description, Types::String.nullable
       attribute :currency, String
       attribute :incurred_on, Date

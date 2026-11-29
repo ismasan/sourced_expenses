@@ -22,6 +22,7 @@ module UI
         attribute :description, Types::String.present
         attribute :net_price_cents, Integer
         attribute :tax_amount_cents, Types::Integer.default(0)
+        attribute :untaxed_cents, Types::Integer.nullable.default(nil)
         attribute :tax_description, Types::String.nullable
         attribute :currency, E::CurrencyCode
         attribute :incurred_on, Date

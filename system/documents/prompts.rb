@@ -3,7 +3,8 @@
 module Documents
   # The scan's prompts and JSON schemas, from the write-up
   # (https://gist.github.com/julik/405662cc3106fe73ae2e46073f483b62): the
-  # prompts verbatim, the schemas as Plumb types that generate the same JSON.
+  # prompts as written there, the schemas as Plumb types that generate the
+  # same JSON; since then, untaxed_amount (what no tax was charged on).
   # Placeholders are %{name}, filled in by Expenses::ScanSteps.
   module Prompts
     # OpenAI's strict structured outputs, from a Plumb Hash: every object
@@ -42,8 +43,9 @@ module Documents
       document_type: Types::String.options(%w[invoice credit_note]).desc("Type of document: 'invoice' for regular invoices/receipts, 'credit_note' for refunds/credit memos"),
       description: Types::String.desc("Provider/vendor name followed by what was purchased/credited, e.g. 'Anthropic - API credits', 'Primera - Postage', 'Café Central - Lunch'"),
       total_amount: Types::Numeric.desc("The total gross amount including tax. NEGATIVE for credit notes/refunds."),
-      net_amount: Types::Numeric.nullable.desc("The net amount before tax. NEGATIVE for credit notes/refunds. Null if not shown."),
+      net_amount: Types::Numeric.nullable.desc("Everything in the total that isn't tax: total_amount minus tax_amount, any untaxed_amount included. NEGATIVE for credit notes/refunds. Null if not shown."),
       tax_amount: Types::Numeric.nullable.desc("The tax/VAT amount. NEGATIVE for credit notes/refunds. Null if not shown."),
+      untaxed_amount: Types::Numeric.nullable.desc("The part of total_amount that NO tax was charged on (e.g. a voluntary tip, a donation, a refundable deposit, zero-rated or exempt lines), worked out from the document's own figures. 0 if the tax covers the whole total. Same sign as total_amount. Null if no tax is shown."),
       tax_description: Types::String.nullable.desc("Description of the tax type (e.g., 'BTW 21%', 'VAT 19%', 'MwSt 7%'). Null if not shown"),
       currency: Types::String.desc("Three-letter ISO currency code (EUR, USD, GBP, PLN, CZK, etc.)"),
       date_as_printed: Types::String.nullable.desc("The date exactly as it is printed on the document, verbatim and untranslated (e.g. '11/08/2026', '11 Aug 2026', 'Datum: 3-11-26'). Null if no date is printed."),
@@ -99,6 +101,11 @@ module Documents
       3. If only the total is shown without tax breakdown, set net_amount to the total and tax_amount to 0
       4. IMPORTANT: The tax_amount should be the SUM of ALL taxes on the receipt. Receipts often have multiple tax rates (e.g., Dutch "BTW laag" 9% and "BTW hoog" 21%). Sum all tax amounts together into a single tax_amount value.
       5. For tax_description, list all applicable tax rates (e.g., "BTW 9%, 21%" or "VAT 19%")
+      5a. net_amount is total_amount minus tax_amount: everything that isn't tax, including any part no tax was charged on.
+      5b. untaxed_amount is the part of the total that no tax was charged on. Decide it from the arithmetic, NOT from the labels: find the amount the printed tax was worked out on (the lines and subtotal the tax covers), and untaxed_amount is the rest of the total. Example: Subtotal 63.50, Tip 6.35, Total 69.85, VAT 10.58 — 10.58 is exactly 20% VAT on 63.50 (63.50 / 6), so the tip carried no tax: untaxed_amount 6.35, net_amount 59.27.
+          - Typically untaxed: voluntary tips and gratuities, optional service charges added after the tax, donations, refundable deposits, and lines at a 0% or exempt rate on a receipt that taxes the rest.
+          - Typically taxed like the rest of the bill (NOT untaxed): compulsory service charges, delivery, card or booking fees, bag charges. A "service charge" can be either: only the figures tell.
+          - Set it to 0 when the tax covers the whole total, and to null when there's no tax breakdown to check it against. Never guess: if the figures don't show which part the tax was charged on, use 0 and say so in notes.
       6. Always identify the currency from symbols or text (EUR for € or "Euro", USD for $ or "Dollar", CZK for "Kč" or "Kc" or "Koruna", PLN for "zł" or "zl" or "PLN" or "złoty", HUF for "Ft" or "HUF" or "forint", RON for "lei" or "RON", etc.). Central European receipts print the amount before the symbol ("1 250,00 Kč", "129,99 zł", "4 500 Ft") and use a comma as the decimal separator with a space or dot as the thousands separator.
       6a. "kr" alone is ambiguous — DKK in Denmark, SEK in Sweden, NOK in Norway, ISK in Iceland. Use the address, the VAT number or the language of the receipt to choose, and never guess between them at random.
       7. Extract the most specific date available. If only a date is shown, use that. If a full datetime is visible, include it.
@@ -163,6 +170,7 @@ module Documents
         "total_amount": 123.45 (NEGATIVE for credit notes: -123.45),
         "net_amount": 100.00 or null (NEGATIVE for credit notes),
         "tax_amount": 23.45 or null (NEGATIVE for credit notes),
+        "untaxed_amount": 0 or 6.35 or null (the part of the total no tax was charged on; NEGATIVE for credit notes),
         "tax_description": "VAT 21%" or null,
         "currency": "EUR",
         "date_as_printed": "15/01/2024" or null,

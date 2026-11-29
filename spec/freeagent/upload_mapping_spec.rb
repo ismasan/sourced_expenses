@@ -35,6 +35,17 @@ RSpec.describe FreeAgent::UploadMapping do
     expect(attributes(doc(tax_amount_cents: 0))).to include(sales_tax_rate: '0.0')
   end
 
+  # Subtotal 63.50 at 20% (VAT 10.58) and a 6.35 tip with none: FreeAgent
+  # would work out 11.64 from the rate, so the VAT goes as an amount.
+  it 'sends the VAT as an amount when part of it had none, the rest at a standard rate' do
+    tipped = doc(net_price_cents: 5927, tax_amount_cents: 1058, untaxed_cents: 635)
+
+    expect(attributes(tipped)).to include(gross_value: '-69.85', ec_status: 'UK/Non-EC', manual_sales_tax_amount: '10.58')
+    expect(attributes(tipped)).not_to have_key(:sales_tax_rate)
+    expect(attributes(doc(untaxed_cents: 0))).to include(sales_tax_rate: '20.0')
+    expect(attributes(doc(untaxed_cents: 0))).not_to have_key(:manual_sales_tax_amount)
+  end
+
   it 'books the other treatments as FreeAgent has them' do
     expect(attributes(doc(treatment: 'reverse_charge', tax_amount_cents: 0))).to include(ec_status: 'Reverse Charge')
     expect(attributes(doc(treatment: 'reverse_charge', incurred_on: Date.new(2020, 6, 1)))).to include(ec_status: 'EC Services')
@@ -56,6 +67,11 @@ RSpec.describe FreeAgent::UploadMapping do
     refused(doc(tax_amount_cents: 405)) # nearly 20%: FreeAgent would book 4.01
     refused(doc(net_price_cents: 0, tax_amount_cents: 100))
     refused(doc(currency: 'EUR'))
+    expect { attributes(doc(net_price_cents: 5927, tax_amount_cents: 1058)) }
+      .to raise_error(described_class::Refused, /if part of it had no VAT \(a tip, say\), say how much/)
+    refused(doc(net_price_cents: 5927, tax_amount_cents: 1058, untaxed_cents: 600)) # 17.66% of the rest
+    refused(doc(untaxed_cents: 2500)) # more than the net
+    refused(doc(untaxed_cents: -100)) # the other sign
     refused(doc, company_currency: nil)
     refused(filed_expense.new(filed: nil, category: 'travel', vat_treatment: 'domestic'))
   end

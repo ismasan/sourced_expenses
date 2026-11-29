@@ -56,6 +56,7 @@ module Documents
         total_amount: Types::Numeric.nullable,       # gross; negative for credit notes
         net_amount: Types::Numeric.nullable,
         tax_amount: Types::Numeric.nullable,
+        untaxed_amount: Types::Numeric.nullable,     # what no tax was charged on (a tip): part of the net
         tax_description: Types::String.nullable,     # "BTW 21%"
         currency: Types::String.nullable,            # ISO 4217
         date_as_printed: Types::String.nullable,     # verbatim, before it's interpreted

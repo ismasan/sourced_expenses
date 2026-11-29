@@ -123,6 +123,7 @@ module Documents
         tax = 0
       end
       tax ||= 0
+      net, untaxed = with_untaxed(total, net, tax, extraction[:untaxed_amount]&.to_f)
 
       vendor = extraction[:vendor_name]
       description = cleanup&.dig(:description) || extraction[:description]
@@ -132,6 +133,7 @@ module Documents
         description:,
         net_price_cents: (net * 100).round,
         tax_amount_cents: (tax * 100).round,
+        untaxed_cents: untaxed && (untaxed * 100).round,
         tax_description: cleanup ? cleanup[:tax_description] : extraction[:tax_description],
         currency: currency_code(extraction[:currency]),
         incurred_on: extracted_date,
@@ -150,6 +152,26 @@ module Documents
     end
 
     private
+
+    # The net, and the part of it no tax was charged on, from what the
+    # extraction read: only figures that add up to the total, to the cent.
+    # A net read without that part (the amount the tax was charged on) has
+    # it added back, so the net is always everything but the tax. Anything
+    # that doesn't add up, or is bigger than the net, or of the other sign,
+    # is dropped: the VAT is then checked as it would be without it.
+    # @return [Array(Float, Float | nil)]
+    def with_untaxed(total, net, tax, untaxed)
+      return [net, nil] if untaxed.nil? || tax.zero?
+      return [net, 0.0] if untaxed.zero?
+
+      net += untaxed if cents(net + tax + untaxed) == cents(total)
+      return [net, nil] unless cents(net + tax) == cents(total)
+      return [net, nil] unless untaxed.positive? == net.positive? && untaxed.abs <= net.abs
+
+      [net, untaxed]
+    end
+
+    def cents(amount) = (amount * 100).round
 
     # At most two decimals, as money is. Integers and 10.5 or -10.99 pass.
     def currency_amount?(value)

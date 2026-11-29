@@ -24,7 +24,7 @@ module Documents
     it 'writes a nullable field as a type with null, an enum as an enum' do
       properties = Prompts::EXTRACTION_SCHEMA[:properties]
 
-      expect(properties[:net_amount]).to match(type: %w[number null], description: include('net amount'))
+      expect(properties[:net_amount]).to match(type: %w[number null], description: include('total_amount minus tax_amount'))
       expect(properties[:confidence]).to match(type: 'string', enum: %w[high medium low], description: include('confidence'))
     end
   end

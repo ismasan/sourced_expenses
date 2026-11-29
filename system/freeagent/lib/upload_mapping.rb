@@ -23,7 +23,11 @@ module FreeAgent
   # - +gross_value+: negative, money paid out to the claimant, VAT included.
   # - VAT, by the expense's treatment:
   #     domestic        UK/Non-EC, at FreeAgent's standard rate the figures
-  #                     make (20%, 5%, 0%), in the company's currency only
+  #                     make (20%, 5%, 0%), in the company's currency only;
+  #                     with part of it untaxed (a tip), the rate of the
+  #                     rest, its VAT sent as an amount
+  #                     (manual_sales_tax_amount), FreeAgent taking that
+  #                     over the rate
   #     reverse_charge  Reverse Charge (EC Services before 2021)
   #     no_vat          UK/Non-EC, zero rated
   #     foreign_vat     UK/Non-EC, out of scope: not reclaimable here
@@ -92,7 +96,7 @@ module FreeAgent
       when 'foreign_vat'
         { ec_status: 'UK/Non-EC', sales_tax_status: 'OUT_OF_SCOPE' }
       when 'domestic'
-        { ec_status: 'UK/Non-EC', sales_tax_rate: format('%.1f', domestic_rate(filed, net, tax, company_currency)) }
+        domestic(filed, net, tax, company_currency)
       when 'import'
         raise Refused, 'Import VAT isn’t uploaded: enter this one on FreeAgent'
       else
@@ -100,21 +104,35 @@ module FreeAgent
       end
     end
 
-    # The standard rate whose VAT on the gross is exactly the VAT filed, to
-    # the penny, as FreeAgent works it out from the rate: anything else
-    # would book a different VAT. FreeAgent ignores a rate on an expense in
-    # another currency than the company's, wanting the VAT as an amount in
-    # its own: not something to guess.
-    def self.domestic_rate(filed, net, tax, company_currency)
-      return 0 if tax.zero?
+    # Its VAT, as FreeAgent's attributes: the standard rate whose VAT on
+    # the gross is exactly the VAT filed, to the penny, as FreeAgent works
+    # it out from the rate. With part of it untaxed, the rate is of the
+    # rest, and the VAT goes as an amount: from the rate, FreeAgent would
+    # charge it on the untaxed part too. Anything else would book a
+    # different VAT. FreeAgent ignores a rate on an expense in another
+    # currency than the company's, wanting the VAT as an amount in its
+    # own: not something to guess.
+    def self.domestic(filed, net, tax, company_currency)
+      return { ec_status: 'UK/Non-EC', sales_tax_rate: '0.0' } if tax.zero?
       if company_currency.nil? || filed[:currency] != company_currency
         raise Refused, "VAT on an expense in #{filed[:currency]}, not the company’s currency: enter this one on FreeAgent"
       end
 
-      gross = net + tax
-      standard = STANDARD_RATES.find { it.positive? && (gross * it / (100 + it)).round(2) == tax }
-      standard or raise Refused, "VAT of #{format('%.2f', tax)} on #{format('%.2f', gross)} isn’t one of FreeAgent’s " \
-                                 'standard rates exactly: enter this one on FreeAgent'
+      untaxed = cents(filed[:untaxed_cents])
+      unless untaxed.zero? || (untaxed.positive? == net.positive? && untaxed.abs <= net.abs)
+        raise Refused, "Its untaxed #{format('%.2f', untaxed)} isn’t part of its net #{format('%.2f', net)}: correct it"
+      end
+
+      taxed = net + tax - untaxed
+      standard = STANDARD_RATES.find { it.positive? && (taxed * it / (100 + it)).round(2) == tax }
+      unless standard
+        raise Refused, "VAT of #{format('%.2f', tax)} on #{format('%.2f', taxed)} isn’t one of FreeAgent’s " \
+                       'standard rates exactly: if part of it had no VAT (a tip, say), say how much, ' \
+                       'or enter this one on FreeAgent'
+      end
+      return { ec_status: 'UK/Non-EC', sales_tax_rate: format('%.1f', standard) } if untaxed.zero?
+
+      { ec_status: 'UK/Non-EC', manual_sales_tax_amount: format('%.2f', tax) }
     end
 
     # The expense's document's file (+document+: a Documents::DocumentState)
@@ -163,6 +181,6 @@ module FreeAgent
 
     def self.cents(value) = BigDecimal(value.to_i) / 100
 
-    private_class_method :category_url, :vat, :domestic_rate, :cents, :stored, :fits?, :attachment_of
+    private_class_method :category_url, :vat, :domestic, :cents, :stored, :fits?, :attachment_of
   end
 end

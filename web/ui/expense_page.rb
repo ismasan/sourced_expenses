@@ -160,11 +160,20 @@ module UI
           plain format('%.2f %s', tax / 100.0, currency)
           plain ', reverse charged' if draft[:reverse_charge]
         end
+        render_untaxed(draft[:untaxed_cents], currency)
         dt { 'Supplier country' }
         dd { draft[:supplier_country_code] || span(class: 'filed__note') { 'Unknown' } }
         dt { 'Date' }
         dd { draft[:incurred_on].to_s }
       end
+    end
+
+    # The part no VAT was charged on (a tip, say), if any.
+    def render_untaxed(cents, currency)
+      return if cents.to_i.zero?
+
+      dt { 'Of which no VAT' }
+      dd { format('%.2f %s', cents / 100.0, currency) }
     end
 
     # ---- The category ----
@@ -336,6 +345,7 @@ module UI
         render_conversion(filed)
         dt { 'Of which VAT' }
         dd { format('%.2f %s', filed[:tax_amount_cents] / 100.0, filed[:currency]) }
+        render_untaxed(filed[:untaxed_cents], filed[:currency])
         dt { 'Date' }
         dd { filed[:incurred_on].to_s }
         dt { 'Category' }

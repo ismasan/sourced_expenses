@@ -43,7 +43,7 @@ module Expenses
           doc = expense(drafted).context
 
           expect(value(drafted)).to eq(reviewing)
-          expect(doc.draft).to eq(form)
+          expect(doc.draft).to eq(form(untaxed_cents: nil))
           expect(doc).to have_attributes(document_id: expense_id, document?: true, vendor: 'Café Central', filing_country: 'NL')
         end
 
@@ -105,7 +105,7 @@ module Expenses
             expect(by_hand.map(&:class)).to include(ExpenseEntered)
             expect(by_hand.map(&:class)).not_to include(ExpenseDrafted, DocumentAttached)
             expect(value(by_hand)).to eq(reviewing)
-            expect(expense(by_hand).context).to have_attributes(document_id: nil, document?: false, entered?: true, draft: form)
+            expect(expense(by_hand).context).to have_attributes(document_id: nil, document?: false, entered?: true, draft: form(untaxed_cents: nil))
             expect(value(file(reviewed(by_hand)))).to eq(Filed)
           end
 
@@ -326,7 +326,7 @@ module Expenses
           expect(value(imported)).to eq(Filed)
           expect(imported.map(&:class)).to include(ExpenseImported, ExpenseFiled)
           expect(imported.map(&:class)).not_to include(ExpenseDrafted, ExpenseEntered, DocumentAttached)
-          expect(doc.filed).to eq(import_form)
+          expect(doc.filed).to eq(import_form(untaxed_cents: nil))
           expect(doc).to have_attributes(imported?: true, source: 'freeagent', external_id: '123', document?: false,
                                          source_category: 'Accommodation and Meals', filing_country: 'GB',
                                          category: 'accommodation_and_meals', category_chosen?: true,
@@ -375,7 +375,7 @@ module Expenses
           expect(changed.drop(corrected.size).map(&:class))
             .to eq([ImportedExpenseChanged, CategoryChosen, VatTreatmentConfirmed, ExpenseFiled])
           expect(value(changed)).to eq(Filed)
-          expect(doc.filed).to eq(import_form(net_price_cents: 9900))
+          expect(doc.filed).to eq(import_form(net_price_cents: 9900).merge(untaxed_cents: nil))
           expect(doc).to have_attributes(category: 'sundries', category_chosen?: true, vat_treatment: 'no_vat')
           expect(imported(given: changed, net_price_cents: 9900, category: 'sundries', vat_treatment: 'no_vat')).to eq(changed)
         end
