@@ -79,10 +79,12 @@ module UI
       end
     end
 
-    # Where it is on FreeAgent, if it was uploaded.
+    # Where it is on FreeAgent, if it was uploaded; or a button to upload
+    # it, if it can be.
     def render_upload
       upload = FreeAgent::Upload.load(expense_id: @doc.expense_id)
-      render Components::FreeAgentUploadStatus.new(@doc.expense_id, upload)
+      render Components::FreeAgentUploadStatus.new(@doc.expense_id, upload,
+                                                   connected: Sidereal.config['freeagent'].connected?)
     end
 
     def status_word = paths.include?('voided') ? 'voided' : 'discarded'

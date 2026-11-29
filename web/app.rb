@@ -50,7 +50,7 @@ class App < Sidereal::App
   handle D::Rescan, D::EnterManually, D::DiscardDocument,
          I::SyncFreeAgent,
          FreeAgent::Settings::TurnUploadsOn, FreeAgent::Settings::TurnUploadsOff,
-         FreeAgent::Upload::RetryUpload, FreeAgent::Upload::RetryDelete,
+         FreeAgent::Upload::UploadExpense, FreeAgent::Upload::RetryUpload, FreeAgent::Upload::RetryDelete,
          E::SaveExpense, E::DiscardExpense, E::VoidExpense, E::ConfirmVatTreatment, E::ChooseCategory
 
   # The components the pages render, for their stylesheets and the commands

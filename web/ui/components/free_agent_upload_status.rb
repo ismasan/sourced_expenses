@@ -5,7 +5,8 @@ module UI
     # Where an expense filed here is on FreeAgent (FreeAgent::Upload,
     # whose state follows what the expense records), on its page, after
     # FreeAgent's logo: uploading, there (with a link), why it isn't (and a button
-    # to try again), deleted there. Nothing for one it never uploaded.
+    # to try again), deleted there. For one it never uploaded, a button to
+    # upload it (FreeAgent connected); nothing for one that can't be.
     class FreeAgentUploadStatus < Sidereal::Components::BaseComponent
       U = FreeAgent::Upload
 
@@ -16,14 +17,17 @@ module UI
 
       # @param expense_id [String]
       # @param upload [Sourced::Machine::Snapshot] U.load(expense_id:)
-      def initialize(expense_id, upload)
+      # @param connected [Boolean] whether FreeAgent is
+      def initialize(expense_id, upload, connected: false)
         @expense_id = expense_id
         @state = upload.value
         @run = upload.context
+        @connected = connected
       end
 
       def view_template
-        return unless @state.is_a?(Class) # never uploaded: still initial
+        # Never uploaded: still initial.
+        return render_offer unless @state.is_a?(Class)
 
         p(class: 'filed__note freeagent-status') do
           img(class: 'freeagent-status__logo', src: asset_url('ui/components/freeagent.svg'), alt: 'FreeAgent',
@@ -46,14 +50,20 @@ module UI
           end
         end
         case @state
-        when U::Failed then retry_button(U::RetryUpload, 'Upload it again')
-        when U::NotDeleted then retry_button(U::RetryDelete, 'Delete it there again')
+        when U::Failed then action_button(U::RetryUpload, 'Upload it again')
+        when U::NotDeleted then action_button(U::RetryDelete, 'Delete it there again')
         end
       end
 
       private
 
-      def retry_button(klass, label)
+      def render_offer
+        return unless @connected && U.uploadable?(@run)
+
+        action_button(U::UploadExpense, 'Upload to FreeAgent')
+      end
+
+      def action_button(klass, label)
         command klass, class: 'actions' do |f|
           f.payload_fields(expense_id: @expense_id)
           button(type: :submit, class: 'button') { label }

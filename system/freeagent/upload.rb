@@ -14,6 +14,7 @@ module FreeAgent
   #             │                     again meanwhile), or deleting (voided meanwhile)
   #             ├on ExpenseUploadFailed─▶ failed
   #             └after 5m: TimeOutUpload─▶ failed (recording why on the expense)
+  #   initial (filed, never uploaded) ─UploadExpense─▶ uploading
   #   failed ─RetryUpload─▶ uploading
   #   uploaded, failed (once there) ─on ExpenseVoided─▶ deleting
   #   deleting ─on ExpenseUploadDeleted─▶ deleted
@@ -23,8 +24,10 @@ module FreeAgent
   # Uploads only expenses filed while uploads are on
   # (Settings.uploads_on_since) and FreeAgent is connected: one
   # filed before they were turned on, or while they're off, is left alone,
-  # recording nothing. Never one imported from FreeAgent: that one is
-  # FreeAgent's (its corrections are made there).
+  # recording nothing, until a person uploads it from its page
+  # (UploadExpense): one filed here and never uploaded, uploads on or off.
+  # Never one imported from FreeAgent: that one is FreeAgent's (its
+  # corrections are made there).
   #
   # Entering uploading creates the expense on FreeAgent the first time
   # (Client#create_expense) and updates it from then on, with what's filed
@@ -68,6 +71,7 @@ module FreeAgent
 
     # ---- Commands: its own timeouts, and a person ----
 
+    UploadExpense = Command(:upload_expense)
     TimeOutUpload = Command(:time_out_upload)
     RetryUpload = Command(:retry_upload)
     TimeOutDelete = Command(:time_out_delete)
@@ -82,10 +86,11 @@ module FreeAgent
     # name of its document's file once that's there too, or
     # +attachment_problem+, why it isn't. +settled+, the
     # position of the last outcome recorded, so an entry with one after it
-    # has nothing left to do.
+    # has nothing left to do. +by_hand+: uploaded by a person
+    # (UploadExpense), so its corrections follow, uploads on or off.
     context do
       { imported: false, latest_filing: nil, uploading_filing: nil, voided: false, external_id: nil,
-        external_url: nil, attached: nil, attachment_problem: nil, failure: nil, settled: nil }
+        external_url: nil, attached: nil, attachment_problem: nil, failure: nil, settled: nil, by_hand: false }
     end
 
     evolve E::ExpenseImported do |run, evt|
@@ -95,8 +100,9 @@ module FreeAgent
     evolve(E::ExpenseFiled) { |run, evt| run[:latest_filing] = evt.id }
     evolve(E::ExpenseVoided) { |run, _evt| run[:voided] = true }
 
-    evolve Uploading do |run, _evt|
+    evolve Uploading do |run, evt|
       run[:uploading_filing] = run[:latest_filing]
+      run[:by_hand] = true if evt.payload.trigger == UploadExpense.type
     end
 
     SETTLED = proc { |run, evt| run[:settled] = evt.position if evt.respond_to?(:position) && evt.position }
@@ -127,11 +133,12 @@ module FreeAgent
     # ---- The statechart ----
 
     # A filing to upload: uploads on since before it was filed, and
-    # FreeAgent connected. Never one imported from FreeAgent.
+    # FreeAgent connected, or a correction to one uploaded by hand. Never
+    # one imported from FreeAgent.
     FILED = proc do
       on E::ExpenseFiled => Uploading | nil do |run, filed|
         next if run[:imported]
-        next unless uploads_on_for?(filed)
+        next unless run[:by_hand] ? freeagent.connected? : uploads_on_for?(filed)
 
         to Uploading
       end
@@ -158,7 +165,17 @@ module FreeAgent
       end
     end
 
-    initial(&FILED)
+    initial do
+      instance_exec(&FILED)
+
+      # A person's, for one left alone (filed while uploads were off): once
+      # it's there, its corrections follow it, uploads on or off.
+      command UploadExpense => Uploading | nil do |run, _cmd|
+        next unless self.class.uploadable?(run) && freeagent.connected?
+
+        to Uploading
+      end
+    end
 
     state Uploading do
       entry E::RecordUpload | E::RecordUploadFailure | nil do |run, entered|
@@ -255,6 +272,12 @@ module FreeAgent
     end
 
     final Deleted
+
+    # Whether a person can upload it (UploadExpense), from its +run+
+    # (context): filed here, never uploaded, imported or voided.
+    def self.uploadable?(run)
+      !run[:latest_filing].nil? && !run[:imported] && !run[:voided] && run[:external_id].nil?
+    end
 
     private
 

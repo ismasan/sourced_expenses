@@ -257,7 +257,12 @@ module Expenses
 
       def recorded(klass, **payload) = klass.new(payload: { expense_id:, destination: 'freeagent', **payload })
 
-      it 'says nothing of FreeAgent for one never uploaded' do
+      it 'offers to upload one never uploaded' do
+        expect(at(*reviewed, save)).to include('Upload to FreeAgent', uploader::UploadExpense.type)
+      end
+
+      it 'says nothing of FreeAgent for one never uploaded, FreeAgent disconnected' do
+        FAKE_FREEAGENT.connected = false
         expect(at(*reviewed, save)).not_to include('FreeAgent')
       end
 

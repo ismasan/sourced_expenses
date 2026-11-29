@@ -145,6 +145,7 @@ module FreeAgent
 
         expect(uploads(uploaded(imported))).to be_empty
         expect(uploads(uploaded(corrected))).to be_empty
+        expect(uploads(own(uploaded(corrected), ucmd(UploadExpense)))).to be_empty
         expect(FAKE_FREEAGENT.writes).to be_empty
       end
 
@@ -241,6 +242,47 @@ module FreeAgent
         done = own(failed, ucmd(RetryUpload))
         expect(value(done)).to eq(Uploaded)
         expect(run(done).context[:failure]).to be_nil
+      end
+
+      describe 'uploading one by hand (UploadExpense)' do
+        it 'uploads one filed while uploads were off' do
+          left = uploaded(filed_here)
+          expect(uploads(left)).to be_empty
+
+          done = own(left, ucmd(UploadExpense))
+          expect(value(done)).to eq(Uploaded)
+          expect(FAKE_FREEAGENT.writes.map(&:first)).to eq([:create])
+        end
+
+        it 'keeps one it uploaded up to date, uploads still off' do
+          filed = filed_here
+          done = own(uploaded(filed), ucmd(UploadExpense))
+          refiled = expense!(ecmd(E::SaveExpense, **form(description: 'Train to York')), given: filed)
+          done = feed(done, refiled.drop(filed.size))
+
+          expect(value(done)).to eq(Uploaded)
+          expect(FAKE_FREEAGENT.writes.map(&:first)).to eq(%i[create update])
+        end
+
+        it 'does nothing for one not filed, voided, imported, or with FreeAgent disconnected' do
+          drafted = expense!(entered)
+          expect(uploads(own(uploaded(drafted), ucmd(UploadExpense)))).to be_empty
+
+          filed = filed_here
+          voided = expense!(ecmd(E::VoidExpense, reason: 'Duplicate'), given: filed)
+          expect(uploads(own(uploaded(voided), ucmd(UploadExpense)))).to be_empty
+
+          FAKE_FREEAGENT.connected = false
+          expect(uploads(own(uploaded(filed_here), ucmd(UploadExpense)))).to be_empty
+          expect(FAKE_FREEAGENT.writes).to be_empty
+        end
+
+        it 'isn’t taken once it’s uploaded' do
+          uploads_on!
+          done = uploaded(filed_here)
+
+          expect(run(done).handles_command?(ucmd(UploadExpense))).to be(false)
+        end
       end
 
       it 'says one it couldn’t reach FreeAgent to create may be there all the same' do
