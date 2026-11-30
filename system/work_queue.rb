@@ -10,14 +10,22 @@ require 'json'
 # WorkQueue is a base class, not a reactor: each subclass is one queue, and a
 # Sourced reactor of its own, registered on boot like any other in system/.
 # It declares the commands it may start (a union of them too), and may name
-# its consumer group and its capacity:
+# its consumer group and define its capacity, an instance method:
 #
 #   # system/documents/scan_queue.rb
 #   class Documents::ScanQueue < WorkQueue
 #     group_id 'documents.scan_queue' # the class name's, by default
 #     commands Document::StartScan     # or Document::StartScan | Files::Scan
-#     capacity 3                       # DEFAULT_CAPACITY, by default
+#
+#     def capacity = 3                 # DEFAULT_CAPACITY, without one
 #   end
+#
+# So its capacity can be a component, from configuration (Sidereal::Deps;
+# the reader's name is the value):
+#
+#   dep 'documents.scan_capacity' => 'capacity'
+#
+# WorkQueue itself defines no #capacity, so that a queue can inject one.
 #
 # Each queue has messages of its own, typed after its class name (so they
 # keep their types whatever its group_id): ScanQueue::Enqueue and
@@ -50,7 +58,7 @@ require 'json'
 # A queue is one partition (its queue_name, the prefix of its message
 # types), with a state of its own.
 #
-# Its capacity is the class's until a caller gives it another at runtime,
+# Its capacity is its #capacity until a caller gives it another at runtime,
 # with #with_capacity, for a queue that adapts to its load:
 #
 #   dispatch ScanQueue.enqueue(StartScan, document_id:).with_capacity(5)
@@ -99,6 +107,7 @@ require 'json'
 # the Release that follows frees the slot.
 class WorkQueue
   include Sourced::Sync
+  extend Sidereal::Deps
 
   SNAPSHOT_EVERY = 100
   SNAPSHOT_VERSION = 5
@@ -168,17 +177,6 @@ class WorkQueue
       return @commands || [] if declared.empty?
 
       @commands = declared.flat_map { Sourced::Outputs.parse(it).messages }.uniq.freeze
-    end
-
-    # Declare, or read, its capacity: the queue's until a caller gives it
-    # another at runtime (Enqueuing#with_capacity), which it keeps.
-    # @param value [Integer, nil]
-    # @return [Integer]
-    def capacity(value = nil)
-      return @capacity || DEFAULT_CAPACITY unless value
-      raise ArgumentError, "#{self}: capacity is a positive Integer, got #{value.inspect}" unless Integer === value && value.positive?
-
-      @capacity = value
     end
 
     # Declare, or read, its consumer group: the class name's by default
@@ -345,14 +343,14 @@ class WorkQueue
     # The queue now: its last snapshot and the history after it, as a claim
     # reads them. An empty queue before its first message.
     #
-    # @param capacity [Integer] the capacity to show while no Enqueue has
-    #   given it one (the class's by default)
+    # @param capacity [Integer, nil] the capacity to show while no Enqueue has
+    #   given it one (its #default_capacity by default)
     # @return [Status]
-    def status(capacity: self.capacity, store: Sourced.store)
+    def status(capacity: nil, store: Sourced.store)
       snapshot = stored_snapshot(store)
       history = store.read(history_selector.bind(queue_name:), after_position: snapshot&.position)
       state = fold(history.messages, snapshot ? snapshot.state : empty)
-      Status.new(queue_name:, capacity: state[:capacity] || capacity, queued: state[:queued].size,
+      Status.new(queue_name:, capacity: state[:capacity] || capacity || new.default_capacity, queued: state[:queued].size,
                  in_flight: state[:in_flight].size, **state.slice(*TOTALS))
     end
 
@@ -383,6 +381,11 @@ class WorkQueue
       nil
     end
   end
+
+  # Its capacity while no Enqueue has given it one: its #capacity, defined
+  # or injected, or else DEFAULT_CAPACITY.
+  # @return [Integer]
+  def default_capacity = respond_to?(:capacity) ? capacity : DEFAULT_CAPACITY
 
   # Decide each claimed command on the queue's state (+snapshot+'s, and
   # +history+ after it), appending its events and the start messages of the
@@ -456,7 +459,7 @@ class WorkQueue
   def fill(state, queue_name)
     queue = self.class
     appended = []
-    capacity = state[:capacity] || queue.capacity
+    capacity = state[:capacity] || default_capacity
     while state[:in_flight].size < capacity && (item = state[:queued].first)
       started = queue::Started.new(payload: { queue_name:, item_id: item[:id] })
       queue.fold([started], state)

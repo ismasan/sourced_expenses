@@ -7,6 +7,7 @@ module Documents
   # through every step of its scan.
   class ScanQueue < WorkQueue
     commands Document::StartScan
-    capacity 3
+
+    def capacity = 3
   end
 end

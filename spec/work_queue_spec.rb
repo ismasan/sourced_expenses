@@ -14,6 +14,12 @@ module WorkQueueSpec
 
   class EmptyQueue < WorkQueue; end
 
+  # Its capacity a component's: any Integer one does.
+  class InjectedQueue < WorkQueue
+    dep 'sourced.workers.count' => 'capacity'
+    commands Documents::Document::StartScan
+  end
+
   Q = Documents::ScanQueue
   Other = OtherQueue
 end
@@ -30,7 +36,7 @@ module WorkQueueSpec
     let(:ids) { Array.new(3) { SecureRandom.hex(16) } }
 
     before do
-      allow(Q).to receive(:capacity).and_return(2)
+      allow_any_instance_of(Q).to receive(:capacity).and_return(2)
       router
     end
 
@@ -260,13 +266,13 @@ module WorkQueueSpec
       end
     end
 
-    describe 'its capacity: the class’s, until an Enqueue gives another' do
-      it 'is the class’s until an Enqueue gives another, whatever the class’s was before' do
+    describe 'its capacity: its #capacity, until an Enqueue gives another' do
+      it 'is its #capacity until an Enqueue gives another, whatever that was before' do
         ids.each { upload(it) }
         drain
         expect(stats).to include(capacity: 2, queued: 1, in_flight: 2)
 
-        allow(Q).to receive(:capacity).and_return(3)
+        allow_any_instance_of(Q).to receive(:capacity).and_return(3)
         upload(SecureRandom.hex(16))
         drain
 
@@ -296,8 +302,14 @@ module WorkQueueSpec
         enqueue(ids[1], queue: Other)
         drain
 
-        expect(Other.capacity).to eq(WorkQueue::DEFAULT_CAPACITY)
+        expect(Other.new).not_to respond_to(:capacity)
         expect(Other.status(store:)).to have_attributes(capacity: WorkQueue::DEFAULT_CAPACITY, in_flight: 1, queued: 1)
+      end
+
+      it 'can be a component, injected as #capacity' do
+        expect(InjectedQueue.new.default_capacity).to eq(Sidereal.config['sourced.workers.count'])
+        expect(InjectedQueue.new(capacity: 4).default_capacity).to eq(4)
+        expect(InjectedQueue.status(store:).capacity).to eq(Sidereal.config['sourced.workers.count'])
       end
 
       it 'starts waiting items at once when raised' do
