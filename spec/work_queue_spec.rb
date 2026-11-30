@@ -351,6 +351,67 @@ module WorkQueueSpec
       expect(stats).to include(capacity: 2, in_flight: 2, queued: 1, enqueued_total: 3)
     end
 
+    describe 'its other queues, by name' do
+      let(:tenant) { Q.named('scans-tenant-1') }
+      let(:others) { Array.new(3) { SecureRandom.hex(16) } }
+
+      def stats_of(queue) = queue.status(store:).to_h
+
+      it 'builds their commands under their name' do
+        enqueue = tenant.enqueue(Documents::Document::StartScan, document_id: others[0]).with_capacity(4).to_message
+        release = tenant.release(Documents::Document::StartScan, document_id: others[0])
+
+        expect(enqueue).to be_a(Q::Enqueue)
+        expect(enqueue.payload.to_h).to include(queue_name: 'scans-tenant-1', capacity: 4, item_id: job(others[0]))
+        expect(release.payload.to_h).to eq(queue_name: 'scans-tenant-1', item_id: job(others[0]))
+        expect(Q.named(Q.queue_name).enqueue(Documents::Document::StartScan, document_id: others[0]).to_message.payload.to_h)
+          .to eq(Q.enqueue(Documents::Document::StartScan, document_id: others[0]).to_message.payload.to_h)
+      end
+
+      it 'keeps each apart from the class’s own: its items, counts and capacity, starting with the class’s' do
+        ids.each { upload(it) }
+        drain
+        others.each { enqueue(it, queue: tenant) }
+        drain
+
+        expect(stats_of(tenant)).to include(queue_name: 'scans-tenant-1', capacity: 2, in_flight: 2, queued: 1, enqueued_total: 3)
+        expect(stats).to include(queue_name: Q.queue_name, capacity: 2, in_flight: 2, queued: 1, enqueued_total: 3)
+
+        enqueue(SecureRandom.hex(16), capacity: 4, queue: tenant)
+        drain
+
+        expect(stats_of(tenant)).to include(capacity: 4, in_flight: 4, queued: 0)
+        expect(stats).to include(capacity: 2, in_flight: 2, queued: 1)
+      end
+
+      it 'releases to the queue it names, and nothing in another' do
+        others.each { enqueue(it, queue: tenant) }
+        drain
+        store.append(Q.release(Documents::Document::StartScan, document_id: others[0]))
+        drain
+        expect(stats_of(tenant)).to include(in_flight: 2, released_total: 0)
+
+        store.append(tenant.release(Documents::Document::StartScan, document_id: others[0]))
+        drain
+        expect(stats_of(tenant)).to include(in_flight: 2, queued: 0, released_total: 1, started_total: 3)
+      end
+
+      it 'runs them in the class’s group, its events carrying their name' do
+        enqueue(others[0], queue: tenant)
+        drain
+
+        events = store.read(Q.history_selector.bind(queue_name: 'scans-tenant-1')).messages
+        expect(events.map(&:class)).to eq([Q::Enqueued, Q::Started])
+        expect(events.map { it.metadata[:producer] }.uniq).to eq([Q.group_id])
+        expect(db[:sourced_offsets].where(partition_key: 'queue_name:scans-tenant-1').count).to eq(1)
+      end
+
+      it 'needs a name' do
+        expect { Q.named('') }.to raise_error(ArgumentError, /non-empty String/)
+        expect { Q.named(nil) }.to raise_error(ArgumentError, /non-empty String/)
+      end
+    end
+
     describe 'an Enqueue it can’t start' do
       def decide(start)
         Q.new.decide(Q.empty, Q::Enqueue.new(payload: { capacity: 1, item_id: 'job', start: }))

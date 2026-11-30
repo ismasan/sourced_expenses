@@ -16,7 +16,10 @@ module UI
 
     # Each of the scan queue's events re-renders its bar, as changed: so the
     # queue going idle shows as done, and the bar leaves.
-    on Documents::ScanQueue do |_evt|
+    # Other queues of ScanQueue's (.named) aren't the bar's.
+    on Documents::ScanQueue do |evt|
+      next unless evt.payload.queue_name == Documents::ScanQueue.queue_name
+
       browser.patch_elements Components::QueueBar.scans(changed: true)
     end
 

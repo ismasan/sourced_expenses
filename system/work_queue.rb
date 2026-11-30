@@ -52,11 +52,23 @@ require 'json'
 # An item is its start message: its id is the message's type and its whole
 # payload (.item_id), so releasing the same message, every attribute alike,
 # releases the same item, and enqueueing it again while it's queued or in
-# flight changes nothing. Releasing an item the queue doesn't hold changes
-# nothing.
+# flight changes nothing.
 #
-# A queue is one partition (its queue_name, the prefix of its message
-# types), with a state of its own.
+# Each queue is one partition, by queue_name, with a state of its own. A
+# class's own is named after it (.queue_name, the prefix of its message
+# types), and .enqueue, .release and .status are its. An app can make more of
+# them as it goes, under names of its own, ex. one per tenant: each has its
+# own items, counts and capacity given at runtime, and starts with the
+# class's #capacity, all in the class's consumer group (.named):
+#
+#   queue = ScanQueue.named("scans-#{tenant.id}")
+#   dispatch queue.enqueue(StartScan, document_id:)
+#   dispatch queue.release(StartScan, document_id:)
+#   queue.status
+#
+# Release to the queue the item was enqueued in: releasing an item a queue
+# doesn't hold changes nothing. Its events carry its name, so a page
+# following the class's (`on ScanQueue`) hears every one of its queues.
 #
 # Its capacity is its #capacity until a caller gives it another at runtime,
 # with #with_capacity, for a queue that adapts to its load:
@@ -129,15 +141,45 @@ class WorkQueue
     def idle? = queued.zero? && in_flight.zero?
   end
 
-  # An Enqueue being built (.enqueue).
-  Enqueuing = Data.define(:queue, :start_class, :payload, :capacity) do
+  # One of a class's queues, by name (.named): what its callers build its
+  # commands with, and read it with.
+  Named = Data.define(:queue, :name) do
+    def initialize(queue:, name:)
+      raise ArgumentError, "#{queue}: a queue's name is a non-empty String, got #{name.inspect}" unless String === name && !name.empty?
+
+      super
+    end
+
+    # Enqueue an item: the command to append when it gets a slot.
+    # @param start_class [Class<Sourced::Command>] one of the class's .commands
+    # @param payload [Hash] its payload
+    # @return [Enqueuing] answers +to_message+, and #with_capacity
+    # @raise [ArgumentError] for a command the class doesn't declare
+    def enqueue(start_class, **payload)
+      queue.check_command!(start_class)
+      Enqueuing.new(queue:, queue_name: name, start_class:, payload:, capacity: nil)
+    end
+
+    # Release the item that +start_class+ and +payload+ started.
+    # @return [Sourced::Command] its Release
+    def release(start_class, **payload)
+      queue.check_command!(start_class)
+      queue::Release.new(payload: { queue_name: name, item_id: queue.item_id(start_class, payload) })
+    end
+
+    # @see WorkQueue.status
+    def status(**) = queue.status(queue_name: name, **)
+  end
+
+  # An Enqueue being built (Named#enqueue).
+  Enqueuing = Data.define(:queue, :queue_name, :start_class, :payload, :capacity) do
     # The queue's capacity from now on, until another Enqueue gives another.
     # @param capacity [Integer]
     def with_capacity(capacity) = with(capacity:)
 
     # @return [Sourced::Command] the queue's Enqueue
     def to_message
-      queue::Enqueue.new(payload: { queue_name: queue.queue_name, capacity:, item_id: queue.item_id(start_class, payload),
+      queue::Enqueue.new(payload: { queue_name:, capacity:, item_id: queue.item_id(start_class, payload),
                                     start: { type: start_class.type, payload: } })
     end
   end
@@ -192,9 +234,14 @@ class WorkQueue
     # The name it's shown under.
     def group_label = name
 
-    # Its partition, and the prefix of its messages' types.
+    # Its own queue's name, and the prefix of its messages' types.
     # @return [String] ex. 'documents.scan_queue'
     def queue_name = Sourced::Types::ModuleToMessageType.parse(name)
+
+    # One of its queues, by name: its own (.queue_name) or any other.
+    # @param queue_name [String] ex. "scans-#{tenant.id}"
+    # @return [Named]
+    def named(queue_name) = Named.new(queue: self, name: queue_name)
 
     # Raised at registration for a queue that can start nothing.
     # @raise [Sourced::DefinitionError]
@@ -204,21 +251,17 @@ class WorkQueue
 
     # ---- What callers build ----
 
-    # Enqueue an item: the command to append when it gets a slot.
-    # @param start_class [Class<Sourced::Command>] one of .commands
-    # @param payload [Hash] its payload
-    # @return [Enqueuing] answers +to_message+, and #with_capacity
-    # @raise [ArgumentError] for a command it doesn't declare
-    def enqueue(start_class, **payload)
-      check_command!(start_class)
-      Enqueuing.new(queue: self, start_class:, payload:, capacity: nil)
-    end
+    # Enqueue an item in its own queue (see Named#enqueue).
+    def enqueue(...) = named(queue_name).enqueue(...)
 
-    # Release the item that +start_class+ and +payload+ started.
-    # @return [Sourced::Command] its Release
-    def release(start_class, **payload)
-      check_command!(start_class)
-      self::Release.new(payload: { queue_name:, item_id: item_id(start_class, payload) })
+    # Release an item from its own queue (see Named#release).
+    def release(...) = named(queue_name).release(...)
+
+    # @raise [ArgumentError] for a command it doesn't declare
+    def check_command!(start_class)
+      return if commands.include?(start_class)
+
+      raise ArgumentError, "#{self} doesn't start #{start_class.inspect}: it declares #{commands.inspect}"
     end
 
     # An item's id: its start message's type and its payload as canonical
@@ -340,14 +383,15 @@ class WorkQueue
       { type: start[:type] || start['type'], payload: (start[:payload] || start['payload']).to_h.transform_keys(&:to_sym) }
     end
 
-    # The queue now: its last snapshot and the history after it, as a claim
+    # A queue now: its last snapshot and the history after it, as a claim
     # reads them. An empty queue before its first message.
     #
+    # @param queue_name [String] which of its queues: its own by default
     # @param capacity [Integer, nil] the capacity to show while no Enqueue has
     #   given it one (its #default_capacity by default)
     # @return [Status]
-    def status(capacity: nil, store: Sourced.store)
-      snapshot = stored_snapshot(store)
+    def status(queue_name: self.queue_name, capacity: nil, store: Sourced.store)
+      snapshot = stored_snapshot(store, queue_name)
       history = store.read(history_selector.bind(queue_name:), after_position: snapshot&.position)
       state = fold(history.messages, snapshot ? snapshot.state : empty)
       Status.new(queue_name:, capacity: state[:capacity] || capacity || new.default_capacity, queued: state[:queued].size,
@@ -355,12 +399,6 @@ class WorkQueue
     end
 
     private
-
-    def check_command!(start_class)
-      return if commands.include?(start_class)
-
-      raise ArgumentError, "#{self} doesn't start #{start_class.inspect}: it declares #{commands.inspect}"
-    end
 
     # +value+ with every Hash's keys as sorted Strings.
     def canonical(value)
@@ -374,7 +412,7 @@ class WorkQueue
     # Its snapshot, if it has one: none when the store hasn't registered its
     # group (no worker started it in this process), which only means reading
     # its whole history.
-    def stored_snapshot(store)
+    def stored_snapshot(store, queue_name)
       offset = store.read_offsets(group_id:).to_enum.find { it[:partition_key] == "queue_name:#{queue_name}" }
       offset && store.read_snapshot(group_id, offset_id: offset[:id])
     rescue Sourced::Store::SnapshotsNotRegisteredError

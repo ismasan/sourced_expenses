@@ -90,6 +90,12 @@ RSpec.describe UI::Page do
     expect(patched.first.call).to include('queue-bar--done') # an idle queue, just changed
   end
 
+  it "leaves the bar be for another of ScanQueue's queues" do
+    react(UI::ExpensesPage, Documents::ScanQueue::Started.new(payload: { queue_name: 'scans-tenant-1', item_id: 'x' }))
+
+    expect(patched).to be_empty
+  end
+
   it 'patches the bar as it is when the stream connects, then streams the page as Sidereal does' do
     allow(Sidereal::Page).to receive(:stream)
 
