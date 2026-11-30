@@ -25,6 +25,13 @@ RSpec.describe FileStore::Disk do
     expect(File.basename(store.read(store.put('odd.p d/f', 'c')).path)).to eq('data')
   end
 
+  it 'keeps a binary name beyond ASCII as UTF-8' do
+    name = "Screenshot at 3.08.20\u202FPM.png"
+    id = store.put(name.b, 'hello')
+
+    expect(store.read(id).filename).to eq(name)
+  end
+
   it 'streams from an IO' do
     id = store.put('lunch.jpg', StringIO.new('hello'))
 

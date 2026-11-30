@@ -39,6 +39,16 @@ RSpec.describe 'Uploading a document' do
     expect(File.binread(file_store.read(file_id).path)).to eq(pdf)
   end
 
+  it 'keeps a name beyond ASCII, as UTF-8' do
+    name = "Recibo café 3.08.20\u202FPM.pdf"
+    upload(pdf, filename: name)
+
+    expect(last_response.status).to eq(200)
+    expect(uploaded_documents.last.payload.filename).to eq(name)
+    expect(file_store.read(Digest::MD5.hexdigest(pdf)).filename).to eq(name)
+    expect(last_response.body.force_encoding(Encoding::UTF_8)).to include("<strong>#{name}</strong> uploaded")
+  end
+
   it 'stays on the page, adding a line for the file to the upload report' do
     upload(pdf)
 

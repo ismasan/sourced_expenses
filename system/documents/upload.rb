@@ -34,6 +34,13 @@ module Documents
       TOO_BIG unless accepted_size?(size)
     end
 
+    # The name a file was uploaded with, as UTF-8. Rack gives it as binary,
+    # so a name with anything beyond ASCII (an accent, or the narrow space
+    # macOS screenshots have before "PM") couldn't be written to JSON or
+    # shown. Bytes that aren't UTF-8 become "?".
+    # @return [String]
+    def self.filename(raw) = File.basename(raw.to_s.dup.force_encoding(Encoding::UTF_8).scrub('?'))
+
     # Stores the file and returns the command that starts its scan, for the
     # caller to dispatch. The file's id is its bytes' digest, and the
     # document's is the file's: the same file twice is stored once, as one
@@ -43,6 +50,7 @@ module Documents
     # @param reference_date [Date, nil] the day to read dates against, today by default
     # @return [Document::UploadDocument]
     def self.store(file_store, filename:, content_type:, io:, filing_country:, reference_date: nil)
+      filename = self.filename(filename)
       file_ref = file_store.put(filename, io)
       payload = { document_id: file_ref, filename:, content_type:, file_ref:, filing_country:, reference_date: }.compact
       Document::UploadDocument.new(payload:)

@@ -46,7 +46,8 @@ module FileStore
       id = digest.hexdigest
       return id.tap { File.delete(tmp) } if stored?(id)
 
-      filename = File.basename(filename.to_s)
+      # As UTF-8, for meta.json: Rack gives an upload's name as binary.
+      filename = File.basename(filename.to_s.dup.force_encoding(Encoding::UTF_8).scrub('?'))
       data = "data#{extension(filename)}"
       FileUtils.mkdir_p(dir_for(id))
       File.rename(tmp, File.join(dir_for(id), data))

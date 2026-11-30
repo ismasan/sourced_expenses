@@ -47,12 +47,13 @@ module UI
       # the new document.
       handle UploadFile do |cmd|
         file = cmd.payload.file
-        document = Documents::Upload.store(Sidereal.config['file_store'], filename: file.filename, content_type: file.type,
+        filename = Documents::Upload.filename(file.filename)
+        document = Documents::Upload.store(Sidereal.config['file_store'], filename:, content_type: file.type,
                                           io: file.tempfile, filing_country: Sidereal.config['expenses.filing_country'])
         document_id = document.payload.document_id
         already = Documents::Upload.uploaded?(document_id)
         dispatch document unless already
-        browser.patch_elements UploadReport::Item.new(file.filename, already ? :already : :uploaded, document_id),
+        browser.patch_elements UploadReport::Item.new(filename, already ? :already : :uploaded, document_id),
                                selector: "##{UploadReport::ID}", mode: 'append'
       end
 
