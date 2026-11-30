@@ -24,11 +24,6 @@ module Documents
     partition_by document_id: Types::DocumentID
     message_prefix 'documents'
 
-    # The queue scans wait in (see Queued), 3 documents scanning at once.
-    # Each scan makes up to four model calls, one after another, so this
-    # caps the model calls in flight for scanning.
-    ScanQueue = WorkQueue.define('scans', capacity: 3)
-
     # How long a scan may take, every LLM call and its retries included,
     # before it's given up on.
     SCAN_TIMEOUT = ENV.fetch('SCAN_TIMEOUT', '10m')
@@ -124,11 +119,11 @@ module Documents
     # turn. Discarded before its turn, it gives its place up. The slot is
     # held through every step of the scan, until it leaves Scanning.
     state Queued do
-      entry WorkQueue::Enqueue do |_doc, entered|
+      entry ScanQueue::Enqueue do |_doc, entered|
         dispatch ScanQueue.enqueue(StartScan, document_id: entered.payload.document_id)
       end
 
-      exit WorkQueue::Release | nil do |_doc, left_by|
+      exit ScanQueue::Release | nil do |_doc, left_by|
         next if left_by.payload.entered.include?('scanning')
 
         dispatch ScanQueue.release(StartScan, document_id: left_by.payload.document_id)
@@ -146,7 +141,7 @@ module Documents
                Scanning::NotAnInvoice => Rejected,
                Scanning::Failed => ScanFailed
 
-      exit WorkQueue::Release do |_doc, left_by|
+      exit ScanQueue::Release do |_doc, left_by|
         dispatch ScanQueue.release(StartScan, document_id: left_by.payload.document_id)
       end
 

@@ -85,20 +85,19 @@ RSpec.describe 'The expense lists' do
   end
 
   it "shows the scan queue's bar along the bottom of every page while it's busy, live over the page's stream" do
-    bar = %r{<section id="queue-scans" class="queue-bar"([^>]*)>}
+    bar = %r{<section id="queue-documents-scan_queue" class="queue-bar"([^>]*)>}
     { '/' => %w[documents.> expenses.> system.>], '/expenses' => %w[expenses.> system.>] }.each do |path, channels|
       get path
       expect(last_response.body[bar, 1]).to include('hidden'), path
       expect(stream_channels(last_response.body)).to eq(channels)
     end
 
-    q = WorkQueue
+    q = Documents::ScanQueue
     items = Array.new(9) { SecureRandom.hex(16) }
     start = ->(id) { { type: Documents::Document::StartScan.type, payload: { document_id: id } } }
-    queue = { queue_name: 'scans' }
-    Sourced.store.append(items.map { q::Enqueued.new(payload: { **queue, capacity: 3, item_id: it, start: start.(it) }) } +
-                         items.take(5).map { q::Started.new(payload: { **queue, item_id: it }) } +
-                         items.take(2).map { q::Released.new(payload: { **queue, item_id: it }) })
+    Sourced.store.append(items.map { q::Enqueued.new(payload: { capacity: 3, item_id: it, start: start.(it) }) } +
+                         items.take(5).map { q::Started.new(payload: { item_id: it }) } +
+                         items.take(2).map { q::Released.new(payload: { item_id: it }) })
     ['/', '/expenses'].each do |path|
       get path
       expect(last_response.body[bar, 1]).not_to include('hidden'), path

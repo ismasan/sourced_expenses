@@ -25,7 +25,7 @@ module UI
       # The expenses' scan queue.
       # @param changed [Boolean] rendered because the queue just changed
       def self.scans(changed: false)
-        new(Documents::Document::ScanQueue.status, title: 'Scanning', noun: 'document', changed:)
+        new(Documents::ScanQueue.status, title: 'Scanning', noun: 'document', changed:)
       end
 
       # @param status [WorkQueue::Status]
@@ -40,7 +40,7 @@ module UI
         @done = changed && status.idle?
       end
 
-      def id = "queue-#{@status.queue_name}"
+      def id = "queue-#{@status.queue_name.tr('.', '-')}"
 
       def view_template
         section(id:, class: ['queue-bar', ('queue-bar--done' if @done)], hidden: @status.idle? && !@done,

@@ -2,7 +2,7 @@
 
 RSpec.describe UI::Components::QueueBar do
   def status(**counts)
-    WorkQueue::Status.new(queue_name: 'scans', capacity: 3, queued: 0, in_flight: 0, enqueued_total: 0, started_total: 0,
+    WorkQueue::Status.new(queue_name: 'documents.scan_queue', capacity: 3, queued: 0, in_flight: 0, enqueued_total: 0, started_total: 0,
                           released_total: 0, dropped_total: 0, **counts)
   end
 
@@ -13,7 +13,7 @@ RSpec.describe UI::Components::QueueBar do
   it 'is there but hidden while the queue is idle' do
     body = html
 
-    expect(body).to include('id="queue-scans"', 'hidden')
+    expect(body).to include('id="queue-documents-scan_queue"', 'hidden')
     expect(segments(body, 'free')).to eq(3)
   end
 
@@ -73,18 +73,18 @@ RSpec.describe UI::Page do
   let(:sse) { double('sse', signals: {}).tap { |s| allow(s).to receive(:patch_elements) { |el| patched << el } } }
 
   def react(page_class, evt) = Sidereal::Page::PageContext.new(sse, nil, page_class, params: {}).react(evt)
-  def started(queue_name) = WorkQueue::Started.new(payload: { queue_name:, item_id: 'x' })
+  def started(queue) = queue::Started.new(payload: { item_id: 'x' })
 
   it "is every page's, each following the scan queue's events" do
     [UI::WelcomePage, UI::ExpensesPage, UI::NewExpensePage, UI::ExpensePage, UI::ExpenseDiagramPage, UI::DocumentPage,
      UI::DocumentDiagramPage].each do |page_class|
       expect(page_class.ancestors).to include(described_class)
-      expect(page_class.reactions.keys).to include(*WorkQueue.events)
+      expect(page_class.reactions.keys).to include(*Documents::ScanQueue.events)
     end
   end
 
   it "re-renders the scan queue's bar, as changed, on one of its events" do
-    react(UI::ExpensesPage, started('scans'))
+    react(UI::ExpensesPage, started(Documents::ScanQueue))
 
     expect(patched.map(&:class)).to eq([UI::Components::QueueBar])
     expect(patched.first.call).to include('queue-bar--done') # an idle queue, just changed
@@ -97,11 +97,5 @@ RSpec.describe UI::Page do
 
     expect(patched.map(&:class)).to eq([UI::Components::QueueBar])
     expect(Sidereal::Page).to have_received(:stream).with(:channel, sse, {}, :ctx, live: true)
-  end
-
-  it "leaves the bar be for another queue's" do
-    react(UI::ExpensesPage, started('other'))
-
-    expect(patched).to be_empty
   end
 end

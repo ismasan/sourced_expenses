@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 # Reading uploaded receipts and invoices into expenses: a photo or PDF goes
-# in, waits its turn to scan (a WorkQueue), several small LLM calls read it,
+# in, waits its turn to scan (ScanQueue), several small LLM calls read it,
 # and once read it drafts its expense (Expenses::Expense::DraftExpenseFromDocument)
 # under its own id. One that couldn't be read, a person can draft by hand.
 #

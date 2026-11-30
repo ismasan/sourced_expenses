@@ -5,7 +5,7 @@ module UI
   # (Components::QueueBar, which the layout renders), live over the page's
   # own stream. A page names its channels with #channel_names, its own and
   # SYSTEM_CHANNELS, where App routes the work queues' events
-  # (system.<queue name>).
+  # (system.<queue name>, ex. system.documents.scan_queue).
   #
   #   def channel_names = ['expenses.>', *SYSTEM_CHANNELS]
   class Page < Sidereal::Page
@@ -16,9 +16,7 @@ module UI
 
     # Each of the scan queue's events re-renders its bar, as changed: so the
     # queue going idle shows as done, and the bar leaves.
-    on WorkQueue do |evt|
-      next unless evt.payload.queue_name == Documents::Document::ScanQueue.name
-
+    on Documents::ScanQueue do |_evt|
       browser.patch_elements Components::QueueBar.scans(changed: true)
     end
 
