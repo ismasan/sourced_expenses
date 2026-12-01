@@ -175,10 +175,12 @@ class WorkQueue
     # (ex. 'm', '30s', '1.5h': any Fugit duration).
     Count = Types::Lax::Integer[1..]
     Period = Types::Lax::Numeric.check('must be positive', &:positive?).transform(::Numeric) { it == it.to_i ? it.to_i : it }
+    # Parsed once: Fugit raises on what isn't a duration, which :rescue
+    # turns into an invalid result (not a duration "1fortnight").
     Duration = Types::String
                .transform(::String) { it.match?(/\A\d/) ? it : "1#{it}" }
-               .check('must be a duration, ex. m, 30s, 1h') { Fugit.parse_duration(it) }
-               .transform(::Numeric) { Fugit.parse_duration(it).to_sec } >> Period
+               .build(Fugit::Duration, :do_parse).policy(:rescue, ArgumentError)
+               .transform(::Numeric, &:to_sec) >> Period
 
     attribute :count, Count
     attribute :period, Period

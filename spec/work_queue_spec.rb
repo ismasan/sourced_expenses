@@ -568,7 +568,7 @@ module WorkQueueSpec
         expect(type.parse(rate.new(count: 1, period: 2))).to eq(rate.new(count: 1, period: 2))
         expect(type.nullable.parse(nil)).to be_nil
         expect(type.resolve('0/m').errors.to_s).to match(/Must be within 1\.\./)
-        expect(type.resolve('10/fortnight').errors.to_s).to match(/must be a duration/)
+        expect(type.resolve('10/fortnight').errors.to_s).to include('not a duration \"1fortnight\"')
         ['ten/m', '10/0s', 10, [1, 0], { count: 1 }].each { expect(type.resolve(it)).not_to be_valid }
         expect(rate.new(count: 0, period: 60)).not_to be_valid
         expect { rate.parse({ count: 0, period: 60 }) }.to raise_error(Plumb::ParseError, /count/)
