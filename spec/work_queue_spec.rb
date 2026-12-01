@@ -112,6 +112,7 @@ module WorkQueueSpec
       expect(state[:in_flight]).to eq(ids[0..1].map { job(it) })
       expect(stats).to include(capacity: 2, queued: 1, in_flight: 2, enqueued_total: 3, started_total: 2, released_total: 0,
                                dropped_total: 0)
+      expect(stats).to include(in_flight_ids: ids[0..1].map { job(it) }, queued_ids: [job(ids[2])])
     end
 
     it "records what it decides as events, appending each item's start message with its Started" do

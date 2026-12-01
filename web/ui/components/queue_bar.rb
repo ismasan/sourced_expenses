@@ -2,12 +2,20 @@
 
 module UI
   module Components
-    # A work queue (a WorkQueue) as a segmented bar along the bottom of every
-    # page, one segment per document: the queue's capacity first, a segment
-    # per slot, striped while a document is in it and empty while free; then,
-    # past a gap, a segment per document waiting its turn. Hidden while the
-    # queue is idle. The layout renders it, and UI::Page keeps it live over
-    # the page's stream (the queue's events are on system.<queue name>).
+    # A work queue (a WorkQueue) as a bar along the bottom of every page,
+    # hidden while the queue is idle: its slots, then a gate (its rate), then
+    # the line of items waiting their turn. Each item in flight or waiting is
+    # a cell, in the order the queue has them: those in flight in the slots,
+    # oldest first, then those queued, past the gate. The layout renders it,
+    # and UI::Page keeps it live over the page's stream (the queue's events
+    # are on system.<queue name>).
+    #
+    # A cell keeps its element across the stream's patches (its id is its
+    # item's), and is placed by its position (--i) in the track's --n, so a
+    # patch moves it rather than redrawing it: an item that starts slides up
+    # the line and through the gate into a slot, and the line moves up
+    # behind it. A new item fades in at the back of the line. One that's
+    # released just leaves, and those in flight after it close up.
     #
     # Rendered because the queue changed (+changed+, the stream's patches on
     # its events), an idle queue has just finished: the bar shows it's all
@@ -15,17 +23,21 @@ module UI
     # --done class). An idle queue otherwise (a page load, a reconnect) is
     # just hidden. Patches morph the bar, so new work mid-fade brings it back.
     #
-    # While the queue's rate holds documents back (its status is throttled?),
-    # the summary says until when, and its free slots show held (dashed), not
-    # free: its Throttled event re-renders the bar, and the Started that ends
-    # the wait re-renders it again.
+    # While the queue's rate holds items back (its status is throttled?),
+    # the gate closes, with a clock winding down to the next start, and the
+    # summary says when that is. The free slots, and the items at the front
+    # of the line that would take them, show held (dashed).
     #
     #   render QueueBar.scans
     class QueueBar < Sidereal::Components::BaseComponent
       stylesheet 'ui/components/queue_bar.css', path: 'queue_bar.css'
 
-      # More segments than this, and the waiting ones past it show as "+N".
+      # More cells than this, and the waiting ones past it show as "+N".
       MAX_SEGMENTS = 48
+
+      # The fewest positions the track is divided into, so a short line
+      # doesn't make its cells wide.
+      MIN_POSITIONS = 14
 
       # A rate's period, in words.
       PERIODS = { 1 => 'second', 60 => 'minute', 3600 => 'hour', 86_400 => 'day' }.freeze
@@ -41,11 +53,13 @@ module UI
       # @param noun [String] one item of its work, for the counts
       # @param changed [Boolean] rendered because the queue just changed: idle,
       #   it has just finished
-      def initialize(status, title:, noun:, changed: false)
+      # @param now [Time] for the gate's clock
+      def initialize(status, title:, noun:, changed: false, now: Time.now)
         @status = status
         @title = title
         @noun = noun
         @done = changed && status.idle?
+        @now = now
       end
 
       def id = "queue-#{@status.queue_name.tr('.', '-')}"
@@ -66,36 +80,66 @@ module UI
 
       private
 
+      # The slots' frames, the gate and the cells, all positioned in one
+      # track and in an order a start doesn't change (in flight, then
+      # queued), so a patch never moves an element, only its --i.
       def render_track
-        slots = [@status.capacity, MAX_SEGMENTS].min
-        running = [@status.in_flight, slots].min
-        waiting = [@status.queued, MAX_SEGMENTS - slots].min
-        hidden = @status.queued - waiting
+        slots = [[@status.capacity, @status.in_flight].max, MAX_SEGMENTS].min
+        in_flight = @status.in_flight_ids.first(slots)
+        waiting = @status.queued_ids.first([MAX_SEGMENTS - slots, 0].max)
+        hidden = @status.queued - waiting.size
+        gate = slots
+        line = gate + 1
+        positions = [line + waiting.size + (hidden.positive? ? 2 : 0), MIN_POSITIONS].max
+        held = throttled? ? [@status.free, waiting.size].min : 0
 
-        div(class: 'queue-bar__track', aria: { hidden: true }) do
-          # Each group grows by its count, so every segment is as wide.
-          div(class: 'queue-bar__slots', style: "flex-grow: #{slots}") do
-            if @done
-              slots.times { segment('done', 'Done') }
+        div(class: 'queue-bar__track', style: "--n: #{positions}", aria: { hidden: true }) do
+          free_held = held
+          slots.times do |i|
+            kind = if @done then 'done'
+                   elsif i < in_flight.size || free_held.zero? then 'free'
+                   else
+                     free_held -= 1
+                     'held'
+                   end
+            span(class: ['queue-bar__slot', "queue-bar__slot--#{kind}"], style: "--i: #{i}")
+          end
+          render_gate(gate)
+          in_flight.each_with_index do |item, i|
+            cell(item, 'running', i, "#{@title}: a #{@noun} in a slot")
+          end
+          waiting.each_with_index do |item, i|
+            if i < held
+              cell(item, 'held', line + i, "A #{@noun} the queue's rate holds back until #{next_start}")
             else
-              running.times { segment('running', "#{@title}: a #{@noun} in this slot") }
-              if throttled?
-                (slots - running).times { segment('held', "A free slot, held back by the queue's rate until #{next_start}") }
-              else
-                (slots - running).times { segment('free', 'A free slot') }
-              end
+              cell(item, 'waiting', line + i, "A #{@noun} waiting for a slot")
             end
           end
-          if waiting.positive?
-            div(class: 'queue-bar__waiting', style: "flex-grow: #{waiting}") do
-              waiting.times { segment('waiting', "A #{@noun} waiting for a slot") }
-            end
+          if hidden.positive?
+            span(class: 'queue-bar__more', style: "--i: #{positions - 2}") { "+#{hidden}" }
           end
-          span(class: 'queue-bar__more') { "+#{hidden}" } if hidden.positive?
         end
       end
 
-      def segment(kind, title) = span(class: ['queue-bar__segment', "queue-bar__segment--#{kind}"], title:)
+      # The gate between the slots and the line: closed while the rate holds
+      # items back, its clock winding down to the next start. The clock's id
+      # is this render's, so a patch replaces it, restarting its animation
+      # from now rather than shifting the one running.
+      def render_gate(position)
+        span(class: ['queue-bar__gate', ('queue-bar__gate--closed' if throttled?)], style: "--i: #{position}") do
+          if throttled?
+            period = @status.rate.period
+            left = (@status.throttled_until - @now).clamp(0, period)
+            span(id: "#{id}-clock-#{(@now.to_f * 1000).to_i}", class: 'queue-bar__clock',
+                 style: "--period: #{period}s; --elapsed: #{(left - period).round(3)}s")
+          end
+        end
+      end
+
+      def cell(item, kind, position, title)
+        span(id: "#{id}-item-#{item.to_s.gsub(/[^\w-]/, '-')}", class: ['queue-bar__item', "queue-bar__item--#{kind}"],
+             style: "--i: #{position}", title:)
+      end
 
       def summary
         running = "#{@status.in_flight} of #{@status.capacity} slots in use"
@@ -103,7 +147,7 @@ module UI
         throttled? ? "#{running} · rate limit #{per(@status.rate)}, next start at #{next_start}" : running
       end
 
-      # Held back by its rate, with documents waiting (not just finished).
+      # Held back by its rate, with items waiting (not just finished).
       def throttled? = !@done && @status.throttled? && @status.queued.positive?
 
       def next_start = @status.throttled_until.strftime('%H:%M:%S')

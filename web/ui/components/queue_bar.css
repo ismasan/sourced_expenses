@@ -1,8 +1,15 @@
 /* The scan queue's bar, along the bottom of every page while it's busy
-   (UI::Components::QueueBar): a segment per document. The queue's slots
-   first, striped while a document scans in one and empty while free; then,
-   past a rule, the documents waiting for a slot, pale: the scan has them,
-   but they aren't moving yet. */
+   (UI::Components::QueueBar). One track, divided into --n positions: the
+   queue's slots, a gate (its rate), then the line of documents waiting.
+   Each document is a cell placed at its position (--i), so when a patch
+   changes a cell's position it slides there: up the line, through the
+   gate, into a slot. */
+@property --queue-bar-left {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+
 .queue-bar {
   position: fixed;
   left: 0;
@@ -27,47 +34,114 @@
 }
 .queue-bar__summary { margin: 0; font-size: 0.95rem; color: var(--ink-2); font-variant-numeric: tabular-nums; }
 .queue-bar__title { color: var(--ink); font-weight: 800; }
+
 .queue-bar__track {
-  display: flex;
+  --gap: 3px;
+  --move: 0.7s cubic-bezier(0.3, 0.7, 0.2, 1);
+  position: relative;
   flex: 1 1 14rem;
-  align-items: center;
-  gap: 0.6rem;
   min-width: 0;
-}
-.queue-bar__slots,
-.queue-bar__waiting { display: flex; flex-basis: 0; gap: 3px; min-width: 0; }
-.queue-bar__waiting { padding-left: 0.6rem; border-left: 2px solid var(--ink); }
-.queue-bar__segment {
-  flex: 1 1 0;
-  min-width: 3px;
   height: 1.1rem;
+}
+/* Every piece of the track: placed at its position, one position wide. */
+.queue-bar__slot,
+.queue-bar__gate,
+.queue-bar__item,
+.queue-bar__more {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--i) * 100% / var(--n));
+  width: calc(100% / var(--n) - var(--gap));
+  transition: left var(--move), width var(--move);
+}
+
+/* A slot's frame, under the cell in it. */
+.queue-bar__slot {
   border: 2px solid var(--ink);
   border-radius: 2px;
+  transition: left var(--move), width var(--move), background-color 0.3s ease, border-color 0.3s ease;
 }
-.queue-bar__segment--running {
+/* A free slot the queue's rate holds back: free, but nothing may start in it yet. */
+.queue-bar__slot--held {
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--ink) 55%, var(--paper));
+  background: repeating-linear-gradient(-45deg, color-mix(in srgb, var(--ink) 16%, var(--paper)) 0 2px, transparent 2px 7px);
+}
+.queue-bar__slot--done { border-color: var(--done); background: var(--done); }
+
+/* A document, in flight or waiting. */
+.queue-bar__item {
+  z-index: 1;
+  border: 2px solid color-mix(in srgb, var(--working) 45%, var(--paper));
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--working) 14%, var(--paper));
+  transition: left var(--move), width var(--move), opacity 0.4s ease, translate 0.4s ease,
+    background-color 0.3s ease, border-color 0.3s ease;
+}
+/* A new one fades in at the back of the line. */
+@starting-style {
+  .queue-bar__item { opacity: 0; translate: 0.75rem 0; }
+}
+.queue-bar__item--running {
   border-color: var(--working);
   background: var(--stripes);
   animation: working 1.1s linear infinite;
 }
-.queue-bar__segment--waiting {
-  border-color: color-mix(in srgb, var(--working) 45%, var(--paper));
-  background: color-mix(in srgb, var(--working) 14%, var(--paper));
-}
-/* A free slot the queue's rate holds back (the bar's --throttled): it's
-   free, but nothing may start in it yet. */
-.queue-bar__segment--held {
+/* At the front of the line, held back by the rate: still a document (its
+   fill), its dashed edge the rate's, as on the slots it would take. */
+.queue-bar__item--held {
   border-style: dashed;
-  border-color: color-mix(in srgb, var(--ink) 45%, var(--paper));
+  border-color: var(--ink);
 }
-.queue-bar__more { font-size: 0.85rem; font-weight: 700; color: var(--ink-2); white-space: nowrap; }
-.queue-bar__segment { transition: background-color 0.3s ease, border-color 0.3s ease; }
+
+/* The gate: a rule between the slots and the line, closed (thicker, with a
+   clock) while the rate holds the line back. The clock winds down to the
+   next start: a full turn is the rate's period, started --elapsed into it. */
+.queue-bar__gate {
+  display: grid;
+  place-items: center;
+  top: -0.2rem;
+  bottom: -0.2rem;
+}
+.queue-bar__gate::before {
+  content: "";
+  grid-area: 1 / 1;
+  width: 2px;
+  height: 100%;
+  background: var(--ink);
+  transition: width 0.3s ease;
+}
+.queue-bar__gate--closed::before { width: 5px; }
+.queue-bar__clock {
+  grid-area: 1 / 1;
+  width: 1.15rem;
+  height: 1.15rem;
+  border: 2px solid var(--ink);
+  border-radius: 50%;
+  background: conic-gradient(var(--ink) calc(var(--queue-bar-left) * 1turn), var(--paper) 0);
+  animation: queue-bar-clock var(--period) linear var(--elapsed) both;
+}
+@keyframes queue-bar-clock {
+  from { --queue-bar-left: 1; }
+  to { --queue-bar-left: 0; }
+}
+
+.queue-bar__more {
+  width: calc(200% / var(--n));
+  display: grid;
+  place-items: center;
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
 
 /* All done (the queue went idle as the bar watched): the slots turn green,
    it stays a few seconds, then slides down and fades out, and stays gone.
    New work removes the class, so the bar is back at once. */
 .queue-bar--done { animation: queue-bar-leave 0.6s ease-in 3s forwards; }
 .queue-bar__done { color: var(--done); font-weight: 700; }
-.queue-bar__segment--done { border-color: var(--done); background: var(--done); }
 @keyframes queue-bar-leave {
   to { transform: translateY(100%); opacity: 0; visibility: hidden; }
 }
@@ -75,7 +149,7 @@
   to { opacity: 0; visibility: hidden; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .queue-bar__segment--running { animation: none; }
-  .queue-bar__segment { transition: none; }
+  .queue-bar__item--running { animation: none; }
+  .queue-bar__slot, .queue-bar__gate, .queue-bar__item, .queue-bar__more { transition: none; }
   .queue-bar--done { animation-name: queue-bar-fade; }
 }

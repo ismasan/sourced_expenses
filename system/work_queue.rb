@@ -213,8 +213,10 @@ class WorkQueue
 
   # A queue at a glance: what .status returns. Its +rate+ is nil without
   # one, and +throttled_until+ (the second of the Wake it waits for) nil
-  # unless its rate holds items back.
-  Status = Data.define(:queue_name, :capacity, :rate, :throttled_until, :queued, :in_flight, *TOTALS) do
+  # unless its rate holds items back. +queued+ and +in_flight+ count what
+  # +queued_ids+ and +in_flight_ids+ list, oldest first.
+  Status = Data.define(:queue_name, :capacity, :rate, :throttled_until, :queued, :in_flight, :queued_ids, :in_flight_ids,
+                       *TOTALS) do
     # @return [Integer] slots free now
     def free = [capacity - in_flight, 0].max
 
@@ -532,7 +534,8 @@ class WorkQueue
       held = rate && state[:throttled_until] && state[:queued].any? && state[:in_flight].size < capacity
       Status.new(queue_name:, capacity:, rate:,
                  throttled_until: (Time.at(state[:throttled_until]) if held),
-                 queued: state[:queued].size, in_flight: state[:in_flight].size, **state.slice(*TOTALS))
+                 queued: state[:queued].size, in_flight: state[:in_flight].size,
+                 queued_ids: state[:queued].map { it[:id] }, in_flight_ids: state[:in_flight], **state.slice(*TOTALS))
     end
 
     private
