@@ -2,8 +2,8 @@
 
 RSpec.describe UI::Components::QueueBar do
   def status(**counts)
-    WorkQueue::Status.new(queue_name: 'documents.scan_queue', capacity: 3, queued: 0, in_flight: 0, enqueued_total: 0, started_total: 0,
-                          released_total: 0, dropped_total: 0, **counts)
+    WorkQueue::Status.new(queue_name: 'documents.scan_queue', capacity: 3, rate: nil, throttled_until: nil, queued: 0, in_flight: 0,
+                          enqueued_total: 0, started_total: 0, released_total: 0, dropped_total: 0, **counts)
   end
 
   def html(changed: false, **counts) = described_class.new(status(**counts), title: 'Scanning', noun: 'document', changed:).call
@@ -41,6 +41,35 @@ RSpec.describe UI::Components::QueueBar do
     expect(segments(body, 'running')).to eq(8)
     expect(segments(body, 'waiting')).to eq(described_class::MAX_SEGMENTS - 8)
     expect(body).to include('>+60<', '100 documents waiting')
+  end
+
+  describe 'when its rate holds documents back' do
+    let(:until_time) { Time.new(2026, 11, 30, 14, 3, 5) }
+    let(:rate) { WorkQueue::Rate.new(count: 10, period: 60) }
+
+    it 'says until when, its free slots held' do
+      body = html(in_flight: 1, queued: 4, rate:, throttled_until: until_time)
+
+      expect(section(body)).to include('queue-bar--throttled')
+      expect(body).to include('1 of 3 slots in use · 4 documents waiting · rate limit 10 per minute, next start at 14:03:05')
+      expect(segments(body, 'held')).to eq(2)
+      expect(segments(body, 'free')).to eq(0)
+    end
+
+    it 'names a period with no word in seconds' do
+      body = html(queued: 1, rate: WorkQueue::Rate.new(count: 5, period: 30), throttled_until: until_time)
+
+      expect(body).to include('rate limit 5 per 30s')
+    end
+
+    it 'names a whole period given as a Float' do
+      expect(html(queued: 1, rate: WorkQueue::Rate.new(count: 5, period: 60.0), throttled_until: until_time)).to include('rate limit 5 per minute')
+    end
+
+    it 'shows nothing of it with nothing waiting, or a rate not holding anything back' do
+      expect(html(in_flight: 1, rate:, throttled_until: until_time)).not_to include('rate limit', 'queue-bar--throttled')
+      expect(html(in_flight: 1, queued: 2, rate:)).not_to include('rate limit', '--held')
+    end
   end
 
   describe 'when the queue has just finished' do

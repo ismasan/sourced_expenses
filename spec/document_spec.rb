@@ -70,7 +70,7 @@ module Documents
 
           enqueue = dispatched_entering(queued).grep(ScanQueue::Enqueue)
           expect(enqueue.map { it.payload.to_h }).to eq(
-            [{ queue_name: 'documents.scan_queue', capacity: nil, item_id: job,
+            [{ queue_name: 'documents.scan_queue', capacity: nil, rate: nil, item_id: job,
                start: { type: StartScan.type, payload: { document_id: } } }]
           )
         end

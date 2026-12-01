@@ -53,6 +53,12 @@
   border-color: color-mix(in srgb, var(--working) 45%, var(--paper));
   background: color-mix(in srgb, var(--working) 14%, var(--paper));
 }
+/* A free slot the queue's rate holds back (the bar's --throttled): it's
+   free, but nothing may start in it yet. */
+.queue-bar__segment--held {
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--ink) 45%, var(--paper));
+}
 .queue-bar__more { font-size: 0.85rem; font-weight: 700; color: var(--ink-2); white-space: nowrap; }
 .queue-bar__segment { transition: background-color 0.3s ease, border-color 0.3s ease; }
 

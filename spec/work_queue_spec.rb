@@ -20,8 +20,29 @@ module WorkQueueSpec
     commands Documents::Document::StartScan
   end
 
+  # Starts at most 2 a minute, 5 at once.
+  class RatedQueue < WorkQueue
+    commands Documents::Document::StartScan
+
+    def capacity = 5
+    def rate = '2/m'
+  end
+
+  class BadCapacityQueue < WorkQueue
+    commands Documents::Document::StartScan
+
+    def capacity = 'three'
+  end
+
+  class BadRateQueue < WorkQueue
+    commands Documents::Document::StartScan
+
+    def rate = '10 a minute'
+  end
+
   Q = Documents::ScanQueue
   Other = OtherQueue
+  Rated = RatedQueue
 end
 
 # The scan queue and the Document machine together, through a store and
@@ -31,7 +52,7 @@ module WorkQueueSpec
   RSpec.describe WorkQueue do
     let(:db) { Sequel.sqlite.tap { Sequel::Migrator.run(it, File.expand_path('../db/migrations', __dir__)) } }
     let(:store) { Sourced::Store.new(db).tap { it.message_codec.compile! } }
-    let(:reactors) { [Documents::Document, Q, Other] }
+    let(:reactors) { [Documents::Document, Q, Other, Rated] }
     let(:router) { Sourced::Router.new(store:, reactors:).tap(&:setup!) }
     let(:ids) { Array.new(3) { SecureRandom.hex(16) } }
 
@@ -219,7 +240,7 @@ module WorkQueueSpec
         enqueue = Q.enqueue(Documents::Document::StartScan, document_id: id).to_message
 
         expect(enqueue).to be_a(Q::Enqueue)
-        expect(enqueue.payload.to_h).to eq(queue_name: 'documents.scan_queue', capacity: nil,
+        expect(enqueue.payload.to_h).to eq(queue_name: 'documents.scan_queue', capacity: nil, rate: nil,
                                            item_id: %(documents.start_scan:{"document_id":"#{id}"}), start: start(id))
       end
 
@@ -336,6 +357,222 @@ module WorkQueueSpec
 
         expect(started).to eq(ids[0..1])
         expect(stats).to include(capacity: 1, queued: 2, in_flight: 1)
+      end
+    end
+
+    describe 'its rate: at most so many starts in any period' do
+      let(:t0) { Time.at(1_800_000_000.25) }
+      let(:docs) { Array.new(5) { SecureRandom.hex(16) } }
+
+      def travel_to(time) = allow(Time).to receive(:now).and_return(time)
+      def scheduled = db[:sourced_scheduled_messages].count
+      def started_by(queue) = history(queue).select { it.is_a?(queue::Started) }.map(&:payload).map(&:item_id)
+
+      # Wake whatever the store has scheduled by now.
+      def wake_up
+        store.update_schedule!
+        drain
+      end
+
+      before { travel_to(t0) }
+
+      it 'starts its rate, and holds the rest back until a Wake it schedules for when it allows another' do
+        docs[0..3].each { enqueue(it, queue: Rated) }
+        drain
+
+        expect(started_by(Rated)).to eq(docs[0..1].map { job(it) })
+        expect(Rated.status(store:)).to have_attributes(rate: WorkQueue::Rate.new(count: 2, period: 60), queued: 2, in_flight: 2,
+                                                        throttled_until: Time.at(1_800_000_061), throttled?: true)
+        expect(history(Rated).count { it.is_a?(Rated::Throttled) }).to eq(1)
+        expect(scheduled).to eq(1)
+
+        travel_to(t0 + 30)
+        enqueue(docs[4], queue: Rated)
+        drain
+        wake_up
+        expect(started_by(Rated).size).to eq(2)
+        expect(history(Rated).count { it.is_a?(Rated::Throttled) }).to eq(1)
+        expect(scheduled).to eq(1)
+
+        travel_to(Time.at(1_800_000_061))
+        wake_up
+
+        expect(started_by(Rated)).to eq(docs[0..3].map { job(it) })
+        expect(Rated.status(store:)).to have_attributes(queued: 1, in_flight: 4, throttled_until: Time.at(1_800_000_121))
+        expect(scheduled).to eq(1)
+      end
+
+      it 'wakes with what it was told, correlated with the command that throttled it' do
+        docs[0..2].each { enqueue(it, queue: Rated) }
+        drain
+        travel_to(Time.at(1_800_000_061))
+        wake_up
+
+        wake = store.read(Sourced::Selector[Rated::Wake]).messages.first
+        throttled = history(Rated).find { it.is_a?(Rated::Throttled) }
+        expect(wake.payload.to_h).to eq(queue_name: Rated.queue_name, wake_at: Time.at(1_800_000_061))
+        expect(wake.causation_id).to eq(throttled.causation_id)
+        expect(started_by(Rated).size).to eq(3)
+      end
+
+      it 'holds back one a Release would start' do
+        store.append(Rated.enqueue(Documents::Document::StartScan, document_id: docs[0]).with_capacity(1).to_message)
+        docs[1..2].each { enqueue(it, queue: Rated) }
+        drain
+        travel_to(t0 + 10)
+        store.append(Rated.release(Documents::Document::StartScan, document_id: docs[0]))
+        drain
+        travel_to(t0 + 20)
+        store.append(Rated.release(Documents::Document::StartScan, document_id: docs[1]))
+        drain
+
+        expect(started_by(Rated)).to eq(docs[0..1].map { job(it) })
+        expect(Rated.status(store:)).to have_attributes(in_flight: 0, queued: 1, throttled_until: Time.at(1_800_000_061))
+
+        travel_to(Time.at(1_800_000_071))
+        wake_up
+        expect(started_by(Rated)).to eq(docs.first(3).map { job(it) })
+      end
+
+      it 'starts what comes once its rate allows, before the Wake it waits for is appended, and keeps to one Wake' do
+        docs[0..3].each { enqueue(it, queue: Rated) }
+        drain
+        travel_to(Time.at(1_800_000_063)) # past the Wake's second, which the store hasn't appended yet
+        enqueue(docs[4], queue: Rated)
+        drain
+
+        expect(started_by(Rated)).to eq(docs[0..3].map { job(it) })
+        expect(history(Rated).select { it.is_a?(Rated::Throttled) }.map { it.payload.wake_at })
+          .to eq([Time.at(1_800_000_061), Time.at(1_800_000_123)])
+        expect(scheduled).to eq(2)
+
+        expect(Rated.status(store:)).to have_attributes(queued: 1, throttled_until: Time.at(1_800_000_123))
+        wake_up # the late Wake: nothing to start, nothing more to schedule
+        expect(started_by(Rated).size).to eq(4)
+        expect(scheduled).to eq(1)
+        expect(Rated.status(store:)).to have_attributes(queued: 1, throttled_until: Time.at(1_800_000_123))
+
+        travel_to(Time.at(1_800_000_123))
+        wake_up
+        expect(started_by(Rated)).to eq(docs.map { job(it) })
+        expect(scheduled).to eq(0)
+      end
+
+      it 'is throttled in its status from the Wake it waits for until a start, past its second too, while items wait with slots free' do
+        docs[0..2].each { enqueue(it, queue: Rated) }
+        drain
+        travel_to(Time.at(1_800_000_065)) # the Wake due, not yet appended
+        expect(Rated.status(store:)).to have_attributes(throttled_until: Time.at(1_800_000_061), throttled?: true)
+
+        store.append(Rated.release(Documents::Document::StartScan, document_id: docs[0]))
+        drain # the release starts the waiting one: the rate allows it now
+        expect(Rated.status(store:)).to have_attributes(queued: 0, throttled?: false)
+      end
+
+      it 'isn’t throttled in its status while capacity, not its rate, holds items back' do
+        store.append(Rated.enqueue(Documents::Document::StartScan, document_id: docs[0]).with_capacity(2).to_message)
+        docs[1..2].each { enqueue(it, queue: Rated) }
+        drain
+        expect(Rated.status(store:)).to have_attributes(in_flight: 2, queued: 1, throttled?: false)
+
+        store.append(Rated.release(Documents::Document::StartScan, document_id: docs[0]))
+        drain
+        expect(Rated.status(store:)).to have_attributes(in_flight: 1, queued: 1, throttled?: true)
+      end
+
+      it 'waits for another Wake when one comes early, and ignores one it isn’t waiting for' do
+        docs[0..2].each { enqueue(it, queue: Rated) }
+        drain
+        store.append(Rated::Wake.new(payload: { wake_at: Time.at(123) }))
+        drain
+        expect(history(Rated).count { it.is_a?(Rated::Throttled) }).to eq(1)
+        expect(scheduled).to eq(1)
+
+        store.append(Rated::Wake.new(payload: { wake_at: Time.at(1_800_000_061) }))
+        drain
+        expect(history(Rated).select { it.is_a?(Rated::Throttled) }.map { it.payload.wake_at }).to eq([Time.at(1_800_000_061)] * 2)
+        expect(scheduled).to eq(2)
+        expect(started_by(Rated).size).to eq(2)
+      end
+
+      it 'takes a rate at runtime, kept until another is given' do
+        store.append(Other.enqueue(Documents::Document::StartScan, document_id: docs[0]).with_capacity(3).with_rate(1, per: 60).to_message)
+        enqueue(docs[1], queue: Other)
+        drain
+
+        expect(Other.status(store:)).to have_attributes(rate: WorkQueue::Rate.new(count: 1, period: 60), in_flight: 1, queued: 1, throttled?: true)
+
+        travel_to(Time.at(1_800_000_061))
+        wake_up
+        expect(Other.status(store:)).to have_attributes(in_flight: 2, queued: 0, throttled?: false)
+      end
+
+      it 'has none without a #rate, or one given' do
+        docs[0..2].each { enqueue(it, capacity: 3, queue: Other) }
+        drain
+
+        expect(Other.status(store:)).to have_attributes(rate: nil, in_flight: 3, throttled?: false)
+      end
+
+      it 'counts the starts before a rate given later' do
+        docs[0..2].each { enqueue(it, capacity: 4, queue: Other) }
+        drain
+        store.append(Other.enqueue(Documents::Document::StartScan, document_id: docs[3]).with_rate(3, per: 60).to_message)
+        drain
+
+        expect(Other.status(store:)).to have_attributes(in_flight: 3, queued: 1, throttled?: true)
+      end
+
+      it 'counts the starts before a rate over a longer period' do
+        docs[0..2].each { enqueue(it, queue: Rated) } # 2 a minute
+        drain
+        travel_to(Time.at(1_800_000_061))
+        wake_up
+        store.append(Rated.enqueue(Documents::Document::StartScan, document_id: docs[3]).with_rate(3, per: 3600).to_message)
+        drain
+
+        expect(Rated.status(store:)).to have_attributes(in_flight: 3, queued: 1, throttled_until: Time.at(1_800_003_601))
+      end
+
+      it 'keeps the times of its last STARTS_KEPT starts, or more if its rate counts more' do
+        stub_const('WorkQueue::STARTS_KEPT', 1)
+        docs[0..1].each { enqueue(it, capacity: 3, queue: Other) }
+        drain
+        expect(state(Other)[:starts]).to eq([t0.to_f])
+
+        docs[0..2].each { enqueue(it, queue: Rated) }
+        drain
+        expect(state(Rated)[:starts]).to eq([t0.to_f] * 2)
+      end
+
+      it 'isn’t throttled in its status without a rate any more' do
+        docs[0..2].each { enqueue(it, queue: Rated) }
+        drain
+        allow_any_instance_of(Rated).to receive(:rate).and_return(nil)
+
+        expect(Rated.status(store:)).to have_attributes(rate: nil, queued: 1, throttled_until: nil, throttled?: false)
+      end
+
+      it 'is one from what a #rate, a component or an Enqueue gives, as Rate::Type takes it' do
+        rate = WorkQueue::Rate
+        type = rate::Type
+        expect(type.parse('10/m')).to eq(rate.new(count: 10, period: 60))
+        expect(type.parse('10/1m')).to eq(rate.new(count: 10, period: 60))
+        expect(type.parse('5/30s')).to eq(rate.new(count: 5, period: 30))
+        expect(type.parse('100/h')).to eq(rate.new(count: 100, period: 3600))
+        expect(type.parse('5/1.5h')).to eq(rate.new(count: 5, period: 5400))
+        expect(type.parse([10, 60])).to eq(rate.new(count: 10, period: 60))
+        expect(type.parse([10, 60.0]).period).to eql(60)
+        expect(type.parse([10, 0.5]).period).to eq(0.5)
+        expect(type.parse({ count: '10', period: '60' })).to eq(rate.new(count: 10, period: 60))
+        expect(type.parse(rate.new(count: 1, period: 2))).to eq(rate.new(count: 1, period: 2))
+        expect(type.nullable.parse(nil)).to be_nil
+        expect(type.resolve('0/m').errors.to_s).to match(/Must be within 1\.\./)
+        expect(type.resolve('10/fortnight').errors.to_s).to match(/must be a duration/)
+        ['ten/m', '10/0s', 10, [1, 0], { count: 1 }].each { expect(type.resolve(it)).not_to be_valid }
+        expect(rate.new(count: 0, period: 60)).not_to be_valid
+        expect { rate.parse({ count: 0, period: 60 }) }.to raise_error(Plumb::ParseError, /count/)
+        expect(Rated::Enqueue.new(payload: { item_id: 'x', rate: { count: 1, period: 0 }, start: start(docs[0]) })).not_to be_valid
       end
     end
 
@@ -477,6 +714,36 @@ module WorkQueueSpec
       end
     end
 
+    describe 'snapshots of a rated queue' do
+      let(:router) do
+        allow(Rated).to receive(:snapshot_config)
+          .and_return(Sourced::Snapshots::Config.parse(every: 2, version: 1, type: Sourced::Types::JSONData))
+        Sourced::Router.new(store:, reactors:).tap(&:setup!)
+      end
+      let(:t0) { Time.at(1_800_000_000.25) }
+      let(:docs) { Array.new(5) { SecureRandom.hex(16) } }
+
+      def snapshot_state = JSON.parse(db[:sourced_snapshots].first[:state], symbolize_names: true)
+
+      it 'stores its rate, its last starts and the Wake it waits for, and keeps to them' do
+        allow(Time).to receive(:now).and_return(t0)
+        docs[0..3].each { enqueue(it, queue: Rated) }
+        drain
+        store.append(Rated.enqueue(Documents::Document::StartScan, document_id: docs[4]).with_rate(2, per: 60).to_message)
+        drain
+
+        expect(snapshot_state).to include(rate: nil, starts: [t0.to_f] * 2, throttled_until: 1_800_000_061)
+        expect(history(Rated).count { it.is_a?(Rated::Throttled) }).to eq(1)
+        expect(db[:sourced_scheduled_messages].count).to eq(1)
+
+        allow(Time).to receive(:now).and_return(Time.at(1_800_000_061))
+        store.update_schedule!
+        drain
+        expect(Rated.status(store:)).to have_attributes(rate: WorkQueue::Rate.new(count: 2, period: 60), in_flight: 4, queued: 1,
+                                                        throttled_until: Time.at(1_800_000_121))
+      end
+    end
+
     describe 'its status' do
       it 'is an empty queue before its first message, with its capacity, or the one it’s told' do
         expect(Q.status(store:)).to have_attributes(queue_name: 'documents.scan_queue', capacity: 2, queued: 0,
@@ -525,15 +792,16 @@ module WorkQueueSpec
       it 'registers each queue on boot, not WorkQueue itself, claiming its own commands in one partition' do
         expect(Sourced.registry.reactors).to include(Q)
         expect(Sourced.registry.reactors).not_to include(WorkQueue)
-        expect(Q.claim_selector).to eq(Sourced::Selector[Q::Enqueue, Q::Release].by(:queue_name))
+        expect(Q.claim_selector).to eq(Sourced::Selector[Q::Enqueue, Q::Release, Q::Wake].by(:queue_name))
         expect(Q.group_id).to eq('documents.scan_queue')
         expect(Q.partition_keys).to eq(%i[queue_name])
       end
 
       it 'has messages of its own, typed after its class name' do
-        expect([Q::Enqueue, Q::Release, *Q.events].map(&:type)).to eq(
-          %w[documents.scan_queue.enqueue documents.scan_queue.release documents.scan_queue.enqueued
-             documents.scan_queue.started documents.scan_queue.released documents.scan_queue.dropped]
+        expect([Q::Enqueue, Q::Release, Q::Wake, *Q.events].map(&:type)).to eq(
+          %w[documents.scan_queue.enqueue documents.scan_queue.release documents.scan_queue.wake documents.scan_queue.enqueued
+             documents.scan_queue.started documents.scan_queue.released documents.scan_queue.dropped
+             documents.scan_queue.throttled]
         )
         expect(Other::Enqueue).not_to eq(Q::Enqueue)
       end
@@ -541,10 +809,14 @@ module WorkQueueSpec
       it 'shows in the topology between whoever enqueues and the commands it starts' do
         nodes = Sourced::Topology.build([Q, Documents::Document]).to_h { [it.id, it] }
 
-        expect(nodes['documents.scan_queue.enqueue'].produces).to eq(%w[documents.scan_queue.enqueued documents.scan_queue.started])
+        expect(nodes['documents.scan_queue.enqueue'].produces)
+          .to eq(%w[documents.scan_queue.enqueued documents.scan_queue.started documents.scan_queue.throttled])
         expect(nodes['documents.scan_queue.started-documents.scan_queue-aut'])
           .to have_attributes(consumes: ['documents.scan_queue.started'], produces: ['documents.start_scan'])
         expect(nodes['documents.start_scan'].type).to eq('command')
+        expect(nodes['documents.scan_queue.throttled-documents.scan_queue-aut'])
+          .to have_attributes(consumes: ['documents.scan_queue.throttled'], produces: ['documents.scan_queue.wake'])
+        expect(nodes['documents.scan_queue.wake'].produces).to eq(%w[documents.scan_queue.started documents.scan_queue.throttled])
       end
 
       it 'takes a group id, and a union of commands' do
@@ -555,6 +827,24 @@ module WorkQueueSpec
 
       it 'refuses to register one that declares no commands' do
         expect { Sourced::Registry.new.register(EmptyQueue) }.to raise_error(Sourced::DefinitionError, /declares no commands/)
+      end
+
+      it 'refuses to register one whose #capacity or #rate is none' do
+        expect { Sourced::Registry.new.register(BadCapacityQueue) }
+          .to raise_error(Sourced::DefinitionError, /BadCapacityQueue#capacity: .+/)
+        expect { Sourced::Registry.new.register(BadRateQueue) }.to raise_error(Sourced::DefinitionError, /BadRateQueue#rate: .+/)
+      end
+
+      it 'takes its #capacity as Capacity does: "3" is 3' do
+        expect(InjectedQueue.new(capacity: '3').default_capacity).to eq(3)
+      end
+
+      it 'checks an injected one as it reads it, not at registration, before its component is built' do
+        allow(InjectedQueue).to receive(:new).and_raise(Sourced::Component::NotBuiltError, 'not built')
+        expect { Sourced::Registry.new.register(InjectedQueue) }.not_to raise_error
+
+        expect { InjectedQueue.allocate.tap { it.send(:initialize, capacity: 0) }.default_capacity }
+          .to raise_error(Sourced::DefinitionError, /#capacity: .*Must be within 1\.\./)
       end
 
       it 'needs a named subclass, to type its messages' do

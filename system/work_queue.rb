@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'json'
+require 'fugit'
 
 # Capped work queues: in each queue, at most its capacity of items in flight,
 # the rest waiting their turn, oldest first. Whoever has work enqueues it, as
@@ -27,10 +28,16 @@ require 'json'
 #
 # WorkQueue itself defines no #capacity, so that a queue can inject one.
 #
+# It may define a rate too, the most items it starts in any period, an
+# instance method likewise (no rate without one; see Rate::Type):
+#
+#   def rate = '10/m'                # or '100/h', '5/30s', [10, 60]
+#   dep 'documents.scan_rate' => 'rate'
+#
 # Each queue has messages of its own, typed after its class name (so they
-# keep their types whatever its group_id): ScanQueue::Enqueue and
-# ScanQueue::Release, its commands, and ScanQueue::Enqueued, Started,
-# Released and Dropped, its events. A caller builds its commands with
+# keep their types whatever its group_id): ScanQueue::Enqueue,
+# ScanQueue::Release and ScanQueue::Wake, its commands, and
+# ScanQueue::Enqueued, Started, Released, Dropped and Throttled, its events. A caller builds its commands with
 # .enqueue and .release, and dispatches them (a reaction's +dispatch+ takes
 # anything answering +to_message+). What it declares it dispatches is the
 # commands' classes:
@@ -81,6 +88,22 @@ require 'json'
 # that's running, only what starts next. An Enqueue of an item already
 # queued or in flight records nothing, its capacity included.
 #
+# Its rate holds items back rather than refusing them: a queue starts an
+# item only while it has a free slot and fewer than the rate's count of
+# items started in the last period (a sliding window: the times of the last
+# starts are its state). One it holds back waits for a Wake: the queue
+# records Throttled, and appends a Wake for itself, dated the whole second
+# the oldest of those starts leaves the period, which the store schedules
+# and appends when due (its scheduled-messages poller, every few seconds).
+# The Wake starts what it then can, and throttles again if it must. It waits
+# for one Wake at a time; a Wake it isn't waiting for starts only what it
+# could anyway. As with capacity, #with_rate gives a queue another rate at
+# runtime, kept until another is given:
+#
+#   dispatch ScanQueue.enqueue(StartScan, document_id:).with_rate(10, per: 60)
+#
+# A rate counts the starts of one queue: each named queue has its own.
+#
 # An item's start message is one of the commands the queue declares, for any
 # partition: the queue appends it as it is. Each item is one slot however
 # long its work takes.
@@ -88,7 +111,8 @@ require 'json'
 # What a queue decides is recorded as its events: Enqueued (with the item's
 # capacity, if it gave one, and start message), Started (the item got a slot, appended with
 # its start message in the same commit), Released (its work ended) and
-# Dropped (released before it started). Each event is correlated with the
+# Dropped (released before it started), and Throttled (its rate held one
+# back, until a Wake). Each event is correlated with the
 # command that decided it, but a start message with the Enqueue that carried
 # it, whichever command freed its slot: it carries on the caller's causal
 # chain. Its state is those events folded (.fold), so replaying it, or
@@ -122,23 +146,81 @@ class WorkQueue
   extend Sidereal::Deps
 
   SNAPSHOT_EVERY = 100
-  SNAPSHOT_VERSION = 5
+  SNAPSHOT_VERSION = 6
 
   # The capacity of a queue that doesn't declare one.
   DEFAULT_CAPACITY = 1
+
+  # How many start times a queue keeps at least, rate or not (more for a
+  # rate that counts more): so a rate given later, or one counting over a
+  # longer period, counts the starts before it too.
+  STARTS_KEPT = 100
 
   TOTALS = %i[enqueued_total started_total released_total dropped_total].freeze
 
   # The message an item's slot appends: its type, and its payload.
   Start = Types::Hash[type: Types::String.present, payload: Types::Hash]
 
-  # A queue at a glance: what .status returns.
-  Status = Data.define(:queue_name, :capacity, :queued, :in_flight, *TOTALS) do
+  # A queue's capacity, from its #capacity (defined, or injected: a
+  # component declared with this type is one from boot), or "3" from ENV.
+  Capacity = Types::Lax::Integer[1..]
+
+  # How many items a queue may start in any period, in seconds: its #rate,
+  # or one an Enqueue gives (#with_rate). A Plumb struct, so it's a type
+  # too, taking { count:, period: } (Rate::Type takes more). Like any, one
+  # built from values that aren't is invalid (#valid?, #errors) rather than
+  # raising: .parse raises.
+  class Rate < Types::Data
+    # A count, and a period in seconds (60.0 is 60) or written as a duration
+    # (ex. 'm', '30s', '1.5h': any Fugit duration).
+    Count = Types::Lax::Integer[1..]
+    Period = Types::Lax::Numeric.check('must be positive', &:positive?).transform(::Numeric) { it == it.to_i ? it.to_i : it }
+    Duration = Types::String
+               .transform(::String) { it.match?(/\A\d/) ? it : "1#{it}" }
+               .check('must be a duration, ex. m, 30s, 1h') { Fugit.parse_duration(it) }
+               .transform(::Numeric) { Fugit.parse_duration(it).to_sec } >> Period
+
+    attribute :count, Count
+    attribute :period, Period
+
+    # What a rate may be given as: a Rate, { count: 10, period: 60 },
+    # '10/m' (count/duration) or [10, 60] (count, seconds). Declare a rate's
+    # component with it, for one from ENV ('10/m') or anywhere else checked
+    # on boot.
+    #   Rate::Type.parse('10/m') # => Rate count=10, period=60
+    Written = Types::String[%r{\A[^/]+/[^/]+\z}].transform(::Array) { it.split('/', 2) } / Types::Tuple[Count, Duration]
+    Pair = Types::Tuple[Count, Period]
+    Type = self | (Written | Pair).transform(self) { |(count, period)| new(count:, period:) }
+
+    # When the next item may start, given the times of the last ones: nil if
+    # it may now, or else the whole second (epoch) the oldest of the last
+    # +count+ leaves the period. Rounded up, as the store schedules messages
+    # by the second, so the wake-up for it never comes early.
+    # @param starts [Array<Float>] start times (epoch seconds), oldest first
+    # @param now [Time]
+    # @return [Integer, nil]
+    def wake_at(starts, now)
+      return if starts.size < count
+
+      at = (starts[-count] + period).ceil
+      at if at > now.to_f
+    end
+
+    def to_s = "#{count}/#{period}s"
+  end
+
+  # A queue at a glance: what .status returns. Its +rate+ is nil without
+  # one, and +throttled_until+ (the second of the Wake it waits for) nil
+  # unless its rate holds items back.
+  Status = Data.define(:queue_name, :capacity, :rate, :throttled_until, :queued, :in_flight, *TOTALS) do
     # @return [Integer] slots free now
     def free = [capacity - in_flight, 0].max
 
     # @return [Boolean] whether nothing is queued or in flight
     def idle? = queued.zero? && in_flight.zero?
+
+    # @return [Boolean] whether its rate holds items back now
+    def throttled? = !throttled_until.nil?
   end
 
   # One of a class's queues, by name (.named): what its callers build its
@@ -153,11 +235,11 @@ class WorkQueue
     # Enqueue an item: the command to append when it gets a slot.
     # @param start_class [Class<Sourced::Command>] one of the class's .commands
     # @param payload [Hash] its payload
-    # @return [Enqueuing] answers +to_message+, and #with_capacity
+    # @return [Enqueuing] answers +to_message+, #with_capacity and #with_rate
     # @raise [ArgumentError] for a command the class doesn't declare
     def enqueue(start_class, **payload)
       queue.check_command!(start_class)
-      Enqueuing.new(queue:, queue_name: name, start_class:, payload:, capacity: nil)
+      Enqueuing.new(queue:, queue_name: name, start_class:, payload:, capacity: nil, rate: nil)
     end
 
     # Release the item that +start_class+ and +payload+ started.
@@ -172,42 +254,57 @@ class WorkQueue
   end
 
   # An Enqueue being built (Named#enqueue).
-  Enqueuing = Data.define(:queue, :queue_name, :start_class, :payload, :capacity) do
+  Enqueuing = Data.define(:queue, :queue_name, :start_class, :payload, :capacity, :rate) do
     # The queue's capacity from now on, until another Enqueue gives another.
     # @param capacity [Integer]
     def with_capacity(capacity) = with(capacity:)
 
+    # The queue's rate from now on, until another Enqueue gives another.
+    #   with_rate(10, per: 60)
+    #   with_rate('10/m')
+    # @raise [Plumb::ParseError] for one Rate::Type doesn't take
+    def with_rate(rate, per: nil) = with(rate: Rate::Type.parse(per ? [rate, per] : rate))
+
     # @return [Sourced::Command] the queue's Enqueue
     def to_message
-      queue::Enqueue.new(payload: { queue_name:, capacity:, item_id: queue.item_id(start_class, payload),
+      queue::Enqueue.new(payload: { queue_name:, capacity:, rate:, item_id: queue.item_id(start_class, payload),
                                     start: { type: start_class.type, payload: } })
     end
   end
 
   class << self
-    # A queue's messages, typed after its class name: Enqueue and Release,
-    # its commands, and Enqueued, Started, Released and Dropped, its events.
+    # A queue's messages, typed after its class name: Enqueue, Release and
+    # Wake, its commands, and Enqueued, Started, Released, Dropped and
+    # Throttled, its events.
     def inherited(queue)
       super
       raise ArgumentError, "#{self} needs a named subclass: its messages are typed after its name" unless queue.name
 
       prefix = Sourced::Types::ModuleToMessageType.parse(queue.name).freeze
+      named = proc { reference :queue_name, Types::String.present.default(prefix) }
       item = proc do
-        reference :queue_name, Types::String.present.default(prefix)
+        instance_exec(&named)
         attribute :item_id, Types::String.present
       end
       enqueue = proc do
         instance_exec(&item)
         attribute :capacity, Types::Integer[1..].nullable.default(nil) # nil keeps the queue's
+        attribute :rate, Rate.nullable.default(nil) # likewise
         attribute :start, Start
+      end
+      wake = proc do
+        instance_exec(&named)
+        attribute :wake_at, Types::Time
       end
 
       queue.const_set(:Enqueue, Sourced::Command.define("#{prefix}.enqueue", &enqueue))
       queue.const_set(:Release, Sourced::Command.define("#{prefix}.release", &item))
+      queue.const_set(:Wake, Sourced::Command.define("#{prefix}.wake", &wake))
       queue.const_set(:Enqueued, Sourced::Event.define("#{prefix}.enqueued", &enqueue))
       queue.const_set(:Started, Sourced::Event.define("#{prefix}.started", &item))
       queue.const_set(:Released, Sourced::Event.define("#{prefix}.released", &item))
       queue.const_set(:Dropped, Sourced::Event.define("#{prefix}.dropped", &item))
+      queue.const_set(:Throttled, Sourced::Event.define("#{prefix}.throttled", &wake))
     end
 
     # ---- Its definition ----
@@ -243,10 +340,19 @@ class WorkQueue
     # @return [Named]
     def named(queue_name) = Named.new(queue: self, name: queue_name)
 
-    # Raised at registration for a queue that can start nothing.
+    # Raised at registration for a queue that can start nothing, or whose
+    # #capacity or #rate is no capacity or rate. One injected (Sidereal's
+    # dep) isn't built yet then: its component's type checks it on boot, and
+    # the queue as it reads it.
     # @raise [Sourced::DefinitionError]
     def validate!
       raise Sourced::DefinitionError, "#{self} declares no commands to start (`commands SomeCommand`)" if commands.empty?
+
+      queue = new
+      queue.default_capacity
+      queue.default_rate
+    rescue Sourced::Component::NotBuiltError
+      nil
     end
 
     # ---- What callers build ----
@@ -284,7 +390,7 @@ class WorkQueue
 
     # None for WorkQueue itself, which isn't a reactor (Sidereal skips it).
     # @return [Array<Class>]
-    def handled_messages = equal?(WorkQueue) ? [] : [self::Enqueue, self::Release]
+    def handled_messages = equal?(WorkQueue) ? [] : [self::Enqueue, self::Release, self::Wake]
 
     # Its commands, one partition.
     def claim_selector = Sourced::Selector[*handled_messages].by(*partition_keys)
@@ -300,17 +406,23 @@ class WorkQueue
     # @return [Hash{Class => Sourced::Outputs}]
     def command_outputs
       {
-        self::Enqueue => Sourced::Outputs.new(messages: [self::Enqueued, self::Started], optional: true),
-        self::Release => Sourced::Outputs.new(messages: [self::Released, self::Dropped, self::Started], optional: true)
+        self::Enqueue => Sourced::Outputs.new(messages: [self::Enqueued, self::Started, self::Throttled], optional: true),
+        self::Release => Sourced::Outputs.new(messages: [self::Released, self::Dropped, self::Started, self::Throttled], optional: true),
+        self::Wake => Sourced::Outputs.new(messages: [self::Started, self::Throttled], optional: true)
       }
     end
 
     # For the topology: a Started appends its item's start message, one of
-    # its commands.
-    def handled_messages_for_react = [self::Started]
+    # its commands, and a Throttled schedules the Wake it waits for.
+    def handled_messages_for_react = [self::Started, self::Throttled]
 
     # @return [Hash{Class => Sourced::Outputs}]
-    def reaction_outputs = { self::Started => Sourced::Outputs.new(messages: commands, optional: false) }
+    def reaction_outputs
+      {
+        self::Started => Sourced::Outputs.new(messages: commands, optional: false),
+        self::Throttled => Sourced::Outputs.new(messages: [self::Wake], optional: false)
+      }
+    end
 
     # Sourced::Snapshots.
     def snapshot_config
@@ -328,12 +440,12 @@ class WorkQueue
     # Its events: what its state is folded from, and what a page showing it
     # follows (Sidereal's Page.on).
     # @return [Array<Class<Sourced::Event>>]
-    def events = [self::Enqueued, self::Started, self::Released, self::Dropped]
+    def events = [self::Enqueued, self::Started, self::Released, self::Dropped, self::Throttled]
     alias sidereal_events events
 
-    # Its state before any event: no capacity given yet.
+    # Its state before any event: no capacity or rate given yet.
     # @return [Hash]
-    def empty = { capacity: nil, queued: [], in_flight: [], **TOTALS.to_h { [it, 0] } }
+    def empty = { capacity: nil, rate: nil, queued: [], in_flight: [], starts: [], throttled_until: nil, **TOTALS.to_h { [it, 0] } }
 
     # +state+ (an empty queue by default) with +messages+ applied, in order.
     # Queued items are { id:, type:, payload:, enqueue: } (+enqueue+: the
@@ -341,16 +453,23 @@ class WorkQueue
     # ids, oldest first: JSON-native with Symbol keys, so what a snapshot
     # stores comes back as it was. Other messages are skipped.
     #
+    # +starts+ holds the times (epoch seconds) of its last starts, oldest
+    # first: STARTS_KEPT of them, or its rate's count if more (one an Enqueue
+    # gave, or its #rate). +throttled_until+ is the second (epoch) of the
+    # Wake it waits for, if its rate held an item back since the last start.
+    #
     # @param messages [Array<Sourced::Message>]
     # @param state [Hash] updated in place
     # @return [Hash] +state+
     def fold(messages, state = empty)
+      default_count = nil
       messages.each do |msg|
         msg = msg.to_message
         id = msg.payload.item_id if msg.payload.respond_to?(:item_id)
         case msg
         when self::Enqueued
           state[:capacity] = msg.payload.capacity if msg.payload.capacity
+          state[:rate] = msg.payload.rate.to_h if msg.payload.rate
           item = { id:, **start_of(msg.payload.start), enqueue: cause_of(msg) }
           state[:queued] += [item] unless state[:queued].any? { it[:id] == id }
           state[:enqueued_total] += 1
@@ -358,12 +477,18 @@ class WorkQueue
           state[:queued] = state[:queued].reject { it[:id] == id }
           state[:in_flight] |= [id]
           state[:started_total] += 1
+          state[:throttled_until] = nil
+          default_count ||= [new.default_rate&.count]
+          kept = [STARTS_KEPT, state[:rate]&.[](:count), *default_count].compact.max
+          state[:starts] = (state[:starts] + [msg.created_at.to_f]).last(kept)
         when self::Released
           state[:in_flight] -= [id]
           state[:released_total] += 1
         when self::Dropped
           state[:queued] = state[:queued].reject { it[:id] == id }
           state[:dropped_total] += 1
+        when self::Throttled
+          state[:throttled_until] = msg.payload.wake_at.to_i
         end
       end
       state
@@ -394,8 +519,18 @@ class WorkQueue
       snapshot = stored_snapshot(store, queue_name)
       history = store.read(history_selector.bind(queue_name:), after_position: snapshot&.position)
       state = fold(history.messages, snapshot ? snapshot.state : empty)
-      Status.new(queue_name:, capacity: state[:capacity] || capacity || new.default_capacity, queued: state[:queued].size,
-                 in_flight: state[:in_flight].size, **state.slice(*TOTALS))
+      defaults = new
+      capacity = state[:capacity] || capacity || defaults.default_capacity
+      # Held back by its rate: items waiting with slots free, which only its
+      # rate stops it starting, and the Wake it waits for. From its state, not
+      # the clock: past that Wake's second, until the store appends it, it's
+      # still waiting for it. One it no longer waits for (ex. a Wake that came
+      # with nothing waiting) doesn't count.
+      rate = state[:rate] ? Rate.parse(state[:rate]) : defaults.default_rate
+      held = rate && state[:throttled_until] && state[:queued].any? && state[:in_flight].size < capacity
+      Status.new(queue_name:, capacity:, rate:,
+                 throttled_until: (Time.at(state[:throttled_until]) if held),
+                 queued: state[:queued].size, in_flight: state[:in_flight].size, **state.slice(*TOTALS))
     end
 
     private
@@ -423,7 +558,22 @@ class WorkQueue
   # Its capacity while no Enqueue has given it one: its #capacity, defined
   # or injected, or else DEFAULT_CAPACITY.
   # @return [Integer]
-  def default_capacity = respond_to?(:capacity) ? capacity : DEFAULT_CAPACITY
+  # @raise [Sourced::DefinitionError] for one Capacity doesn't take
+  def default_capacity
+    Capacity.parse(respond_to?(:capacity) ? capacity : DEFAULT_CAPACITY)
+  rescue Plumb::ParseError => e
+    raise Sourced::DefinitionError, "#{self.class}#capacity: #{e.message}"
+  end
+
+  # Its rate while no Enqueue has given it one: its #rate, defined or
+  # injected, if any (see Rate::Type for what it may be).
+  # @return [Rate, nil]
+  # @raise [Sourced::DefinitionError] for one Rate::Type doesn't take
+  def default_rate
+    Rate::Type.nullable.parse(rate) if respond_to?(:rate)
+  rescue Plumb::ParseError => e
+    raise Sourced::DefinitionError, "#{self.class}#rate: #{e.message}"
+  end
 
   # Decide each claimed command on the queue's state (+snapshot+'s, and
   # +history+ after it), appending its events and the start messages of the
@@ -451,8 +601,8 @@ class WorkQueue
         Sourced::Actions.build_for(messages, guard: history.guard, source: run.first.last || msg)
       end
       hooks = collect_actions(context: state, messages: [msg]) do |appended|
-        events, started = appended.partition { queue.events.include?(it.class) }
-        { events:, started: }
+        { events: appended.select { queue.events.include?(it.class) },
+          started: appended.select { queue.commands.include?(it.class) } }
       end
       [[*appends, *hooks], msg]
     end
@@ -463,12 +613,13 @@ class WorkQueue
   # each with what it's correlated with: nil for +command+ itself, or the
   # Enqueue that carried a start message.
   # @param state [Hash] updated in place
-  # @param command [Sourced::Message] its Enqueue or Release
+  # @param command [Sourced::Message] its Enqueue, Release or Wake
+  # @param now [Time] when it's decided: what its rate is counted against
   # @return [Array<Array(Sourced::Message, Sourced::Message, nil)>]
-  def decide(state, command)
+  def decide(state, command, now: Time.now)
     queue = self.class
     queue_name = command.payload.queue_name
-    id = command.payload.item_id
+    id = command.payload.item_id if command.payload.respond_to?(:item_id)
     queued = state[:queued].any? { it[:id] == id }
     appended = []
 
@@ -485,25 +636,49 @@ class WorkQueue
       elsif queued
         appended << queue::Dropped.new(payload: { queue_name:, item_id: id })
       end
+    when queue::Wake
+      # The Wake it waits for, here: if its rate still holds items back
+      # (ex. one come early), it waits for another.
+      state[:throttled_until] = nil if state[:throttled_until] == command.payload.wake_at.to_i
     end
     queue.fold(appended, state)
-    appended.map { [it, nil] } + fill(state, queue_name)
+    appended.map { [it, nil] } + fill(state, queue_name, now)
   end
 
   private
 
-  # Start the oldest queued items while there's room: Started, and each
-  # item's start message, correlated with its Enqueue.
-  def fill(state, queue_name)
+  # Start the oldest queued items while there's room, and its rate allows:
+  # Started, and each item's start message, correlated with its Enqueue.
+  # One its rate holds back waits for a Wake (#throttle).
+  def fill(state, queue_name, now)
     queue = self.class
     appended = []
     capacity = state[:capacity] || default_capacity
+    rate = state[:rate] ? Rate.parse(state[:rate]) : default_rate
     while state[:in_flight].size < capacity && (item = state[:queued].first)
-      started = queue::Started.new(payload: { queue_name:, item_id: item[:id] })
+      if rate && (wake_at = rate.wake_at(state[:starts], now))
+        appended.concat(throttle(state, queue_name, wake_at, now))
+        break
+      end
+
+      started = queue::Started.new(created_at: now, payload: { queue_name:, item_id: item[:id] })
       queue.fold([started], state)
       appended << [started, nil] << [start_message(item), enqueue_of(item, queue_name)]
     end
     appended
+  end
+
+  # Throttled, and a Wake for +wake_at+, scheduled in the store, unless it
+  # waits for that one already: one Wake at a time.
+  # @param wake_at [Integer] epoch seconds
+  def throttle(state, queue_name, wake_at, now)
+    return [] if state[:throttled_until] == wake_at
+
+    queue = self.class
+    at = Time.at(wake_at)
+    throttled = queue::Throttled.new(created_at: now, payload: { queue_name:, wake_at: at })
+    queue.fold([throttled], state)
+    [[throttled, nil], [queue::Wake.new(created_at: now, payload: { queue_name:, wake_at: at }).at(at), nil]]
   end
 
   # The Enqueue that carried +item+, as far as correlating with it goes.

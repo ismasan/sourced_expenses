@@ -15,12 +15,20 @@ module UI
     # --done class). An idle queue otherwise (a page load, a reconnect) is
     # just hidden. Patches morph the bar, so new work mid-fade brings it back.
     #
+    # While the queue's rate holds documents back (its status is throttled?),
+    # the summary says until when, and its free slots show held (dashed), not
+    # free: its Throttled event re-renders the bar, and the Started that ends
+    # the wait re-renders it again.
+    #
     #   render QueueBar.scans
     class QueueBar < Sidereal::Components::BaseComponent
       stylesheet 'ui/components/queue_bar.css', path: 'queue_bar.css'
 
       # More segments than this, and the waiting ones past it show as "+N".
       MAX_SEGMENTS = 48
+
+      # A rate's period, in words.
+      PERIODS = { 1 => 'second', 60 => 'minute', 3600 => 'hour', 86_400 => 'day' }.freeze
 
       # The expenses' scan queue.
       # @param changed [Boolean] rendered because the queue just changed
@@ -43,7 +51,8 @@ module UI
       def id = "queue-#{@status.queue_name.tr('.', '-')}"
 
       def view_template
-        section(id:, class: ['queue-bar', ('queue-bar--done' if @done)], hidden: @status.idle? && !@done,
+        section(id:, class: ['queue-bar', ('queue-bar--done' if @done), ('queue-bar--throttled' if throttled?)],
+                hidden: @status.idle? && !@done,
                 aria: { label: "#{@title} queue" }) do
           div(class: 'queue-bar__inner') do
             p(class: 'queue-bar__summary', role: 'status') do
@@ -70,7 +79,11 @@ module UI
               slots.times { segment('done', 'Done') }
             else
               running.times { segment('running', "#{@title}: a #{@noun} in this slot") }
-              (slots - running).times { segment('free', 'A free slot') }
+              if throttled?
+                (slots - running).times { segment('held', "A free slot, held back by the queue's rate until #{next_start}") }
+              else
+                (slots - running).times { segment('free', 'A free slot') }
+              end
             end
           end
           if waiting.positive?
@@ -86,7 +99,19 @@ module UI
 
       def summary
         running = "#{@status.in_flight} of #{@status.capacity} slots in use"
-        @status.queued.zero? ? running : "#{running} · #{count(@status.queued)} waiting"
+        running = "#{running} · #{count(@status.queued)} waiting" unless @status.queued.zero?
+        throttled? ? "#{running} · rate limit #{per(@status.rate)}, next start at #{next_start}" : running
+      end
+
+      # Held back by its rate, with documents waiting (not just finished).
+      def throttled? = !@done && @status.throttled? && @status.queued.positive?
+
+      def next_start = @status.throttled_until.strftime('%H:%M:%S')
+
+      # ex. "10 per minute", "5 per 30s"
+      def per(rate)
+        period = PERIODS[rate.period]
+        "#{rate.count} per #{period || "#{rate.period}s"}"
       end
 
       def count(n) = n == 1 ? "1 #{@noun}" : "#{n} #{@noun}s"
