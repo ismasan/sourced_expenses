@@ -188,7 +188,7 @@ module Expenses
     Expense.transition_classes.each do |klass|
       evolve klass do |row, evt|
         row[:expense_id] = evt.payload.expense_id
-        row[:machine] = (row[:machine] - evt.payload.exited) | evt.payload.entered
+        row[:machine] = (row[:machine] - evt.transition.exited) | evt.transition.entered
         row[:updated_at] = evt.created_at
       end
     end

@@ -75,7 +75,7 @@ module Documents
     D.transition_classes.each do |klass|
       evolve klass do |row, evt|
         row[:document_id] = evt.payload.document_id
-        row[:machine] = (row[:machine] - evt.payload.exited) | evt.payload.entered
+        row[:machine] = (row[:machine] - evt.transition.exited) | evt.transition.entered
         row[:updated_at] = evt.created_at
       end
     end

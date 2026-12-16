@@ -120,7 +120,7 @@ module Documents
       it 'lists its events, newest first' do
         body = at(*scan)
 
-        expect(body).to include('id="history"', 'Live', 'document_uploaded', 'runtime.scanning', 'extraction_recorded',
+        expect(body).to include('id="history"', 'Live', 'document_uploaded', 'scanning.cleaning', 'extraction_recorded',
                                 'description: Café Central - Lunch', 'initial → queued', 'queued → scanning')
         expect(body.index('text_cleaned')).to be < body.index('document_uploaded')
       end

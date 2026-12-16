@@ -182,11 +182,11 @@ module FreeAgent
     # ---- The statechart ----
 
     START = proc do
-      command SyncFreeAgent => Fetching | nil do |run, cmd|
+      command SyncFreeAgent => Fetching | SyncStarted | nil do |run, cmd|
         next unless freeagent.connected?
 
         event SyncStarted, updated_since: cmd.payload.since || (run[:cursor] && run[:cursor] - OVERLAP)
-        to Fetching
+        event Fetching
       end
     end
 
@@ -228,26 +228,28 @@ module FreeAgent
 
       # The run's totals are taken before PageFetched: appending an event
       # evolves +run+ with it.
-      command CompleteFetch => Fetching | Idle do |run, cmd|
+      command CompleteFetch => Fetching | Idle | PageFetched | SyncCompleted do |run, cmd|
         count = run[:count] + cmd.payload.count
         fresh = run[:fresh] + cmd.payload.fresh
         latest = [run[:latest], cmd.payload.latest_updated_at].compact.max
         cursor = run[:cursor]
         event PageFetched, cmd.payload
         if cmd.payload.next_page
-          to Fetching
+          event Fetching
         else
           event SyncCompleted, cursor: latest || cursor, count: count, fresh: fresh
-          to Idle
+          event Idle
         end
       end
 
-      command FailFetch => Failed do |_run, cmd|
+      command FailFetch => Failed | SyncFailed do |_run, cmd|
         event SyncFailed, cmd.payload
+        event Failed
       end
 
-      command TimeOutFetch => Failed do
+      command TimeOutFetch => Failed | SyncFailed do
         event SyncFailed, reason: "Reading FreeAgent took longer than #{FETCH_TIMEOUT}"
+        event Failed
       end
     end
 

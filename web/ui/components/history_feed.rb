@@ -124,24 +124,24 @@ module UI
       end
 
       # A machine's checkpoint events (and a child's Started) move it: they
-      # record where from and where to.
+      # record where from and where to, in their transition.
       def transition?(message)
-        (message in Sourced::Machine::State | Sourced::Machine::ChildEvent) && message.payload.respond_to?(:target)
+        message.respond_to?(:transition) && !message.transition.nil?
       end
 
-      # A transition as where it went from and to; any other message's payload
-      # without the keys every message carries or the ones it left empty, each
-      # value cut short: an extraction carries a dozen fields.
+      # A message's payload without the keys every message carries or the
+      # ones it left empty, each value cut short (an extraction carries a
+      # dozen fields), after where a transition went from and to.
       def payload_summary(message)
-        return "#{message.payload.source} → #{message.payload.target}" if transition?(message)
-
-        message.payload.to_h.except(*@hide).filter_map do |key, value|
+        values = message.payload.to_h.except(*@hide).filter_map do |key, value|
           next if value.nil? || value == ''
 
           text = value.to_s
           text = "#{text[0, MAX_VALUE - 1]}…" if text.length > MAX_VALUE
           "#{key}: #{text}"
-        end.join(' · ')
+        end
+        values.unshift("#{message.transition.source} → #{message.transition.target}") if transition?(message)
+        values.join(' · ')
       end
 
       MAX_VALUE = 60

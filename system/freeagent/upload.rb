@@ -102,7 +102,7 @@ module FreeAgent
 
     evolve Uploading do |run, evt|
       run[:uploading_filing] = run[:latest_filing]
-      run[:by_hand] = true if evt.payload.trigger == UploadExpense.type
+      run[:by_hand] = true if evt.transition.trigger == UploadExpense.type
     end
 
     SETTLED = proc { |run, evt| run[:settled] = evt.position if evt.respond_to?(:position) && evt.position }
@@ -140,7 +140,7 @@ module FreeAgent
         next if run[:imported]
         next unless run[:by_hand] ? freeagent.connected? : uploads_on_for?(filed)
 
-        to Uploading
+        event Uploading
       end
     end
 
@@ -149,7 +149,7 @@ module FreeAgent
       on E::ExpenseVoided => Deleting | nil do |run, _voided|
         next unless run[:external_id] && freeagent.connected?
 
-        to Deleting
+        event Deleting
       end
     end
 
@@ -157,7 +157,7 @@ module FreeAgent
     # done there isn't known for one that wasn't there yet.
     TIMED_OUT_ENTRY = proc do |timeout|
       entry E::RecordUploadFailure | nil do |run, entered|
-        next unless entered.payload.trigger == timeout.type
+        next unless entered.transition.trigger == timeout.type
         next if settled_since?(run, entered)
 
         dispatch E::RecordUploadFailure, expense_id: entered.payload.expense_id, destination: DESTINATION,
@@ -173,7 +173,7 @@ module FreeAgent
       command UploadExpense => Uploading | nil do |run, _cmd|
         next unless self.class.uploadable?(run) && freeagent.connected?
 
-        to Uploading
+        event Uploading
       end
     end
 
@@ -209,16 +209,16 @@ module FreeAgent
       on E::ExpenseUploaded => Uploaded | Uploading | Deleting | nil do |run, uploaded|
         next unless uploaded.payload.destination == DESTINATION
 
-        if run[:voided] then to Deleting
-        elsif run[:latest_filing] != run[:uploading_filing] then to Uploading
-        else to Uploaded
+        if run[:voided] then event Deleting
+        elsif run[:latest_filing] != run[:uploading_filing] then event Uploading
+        else event Uploaded
         end
       end
 
       on E::ExpenseUploadFailed => Failed | nil do |_run, failed|
         next unless failed.payload.destination == DESTINATION
 
-        to Failed
+        event Failed
       end
 
       command TimeOutUpload => Failed
@@ -254,13 +254,13 @@ module FreeAgent
       on E::ExpenseUploadDeleted => Deleted | nil do |_run, deleted|
         next unless deleted.payload.destination == DESTINATION
 
-        to Deleted
+        event Deleted
       end
 
       on E::ExpenseUploadFailed => NotDeleted | nil do |_run, failed|
         next unless failed.payload.destination == DESTINATION
 
-        to NotDeleted
+        event NotDeleted
       end
 
       command TimeOutDelete => NotDeleted

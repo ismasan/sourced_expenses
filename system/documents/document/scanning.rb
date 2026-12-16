@@ -148,22 +148,26 @@ module Documents
       # ---- The statechart ----
 
       started Preparing do
-        command CompletePreparation => Extracting do |_doc, cmd|
+        command CompletePreparation => Extracting | FilePrepared do |_doc, cmd|
           event FilePrepared, cmd.payload
+          event Extracting
         end
 
-        command FailPreparation => Failed do |_doc, cmd|
+        command FailPreparation => Failed | StepFailed do |_doc, cmd|
           event StepFailed, step: 'preparing', reason: cmd.payload.reason
+          event Failed
         end
       end
 
       state Extracting do
-        command CompleteExtraction => CheckingExtraction do |_doc, cmd|
+        command CompleteExtraction => CheckingExtraction | ExtractionRecorded do |_doc, cmd|
           event ExtractionRecorded, cmd.payload
+          event CheckingExtraction
         end
 
-        command FailExtraction => Failed do |_doc, cmd|
+        command FailExtraction => Failed | StepFailed do |_doc, cmd|
           event StepFailed, step: 'extracting', reason: cmd.payload.reason
+          event Failed
         end
       end
 
@@ -177,13 +181,14 @@ module Documents
       # A receipt goes on, and the person corrects the form; anything else
       # is rejected with the model's explanation.
       state Verifying do
-        command CompleteVerification => CheckingDate | NotAnInvoice do |_doc, cmd|
+        command CompleteVerification => CheckingDate | NotAnInvoice | DocumentVerified do |_doc, cmd|
           event DocumentVerified, cmd.payload
-          to(cmd.payload.is_invoice_or_receipt ? CheckingDate : NotAnInvoice)
+          event(cmd.payload.is_invoice_or_receipt ? CheckingDate : NotAnInvoice)
         end
 
-        command FailVerification => Failed do |_doc, cmd|
+        command FailVerification => Failed | StepFailed do |_doc, cmd|
           event StepFailed, step: 'verifying', reason: cmd.payload.reason
+          event Failed
         end
       end
 
@@ -196,26 +201,30 @@ module Documents
 
       # The first reading stands unless the recheck finds a better one.
       state RecheckingDate do
-        command CompleteDateRecheck => Cleaning do |doc, cmd|
+        command CompleteDateRecheck => Cleaning | DateRechecked do |doc, cmd|
           event DateRechecked,
                 **cmd.payload.to_h,
                 previous_date: doc.extracted_date&.iso8601,
                 corrected_date: doc.date_correction(cmd.payload.date)&.iso8601
+          event Cleaning
         end
 
-        command FailDateRecheck => Cleaning do |_doc, cmd|
+        command FailDateRecheck => Cleaning | StepFailed do |_doc, cmd|
           event StepFailed, step: 'rechecking_date', reason: cmd.payload.reason
+          event Cleaning
         end
       end
 
       # The original text stands if the cleanup fails.
       state Cleaning do
-        command CompleteCleanup => Scanned do |_doc, cmd|
+        command CompleteCleanup => Scanned | TextCleaned do |_doc, cmd|
           event TextCleaned, cmd.payload
+          event Scanned
         end
 
-        command FailCleanup => Scanned do |_doc, cmd|
+        command FailCleanup => Scanned | StepFailed do |_doc, cmd|
           event StepFailed, step: 'cleaning', reason: cmd.payload.reason
+          event Scanned
         end
       end
 

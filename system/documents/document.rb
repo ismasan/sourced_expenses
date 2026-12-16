@@ -102,15 +102,17 @@ module Documents
     # ---- The statechart ----
 
     RESCAN = proc do
-      command Rescan => Queued do |_doc, cmd|
+      command Rescan => Queued | ScanRequested do |_doc, cmd|
         event ScanRequested, cmd.payload
+        event Queued
       end
     end
 
     initial do
-      command UploadDocument => Queued do |_doc, cmd|
+      command UploadDocument => Queued | DocumentUploaded | ScanRequested do |_doc, cmd|
         event DocumentUploaded, cmd.payload
         event ScanRequested, cmd.payload
+        event Queued
       end
     end
 
@@ -124,7 +126,7 @@ module Documents
       end
 
       exit ScanQueue::Release | nil do |_doc, left_by|
-        next if left_by.payload.entered.include?('scanning')
+        next if left_by.transition.entered.include?('scanning')
 
         dispatch ScanQueue.release(StartScan, document_id: left_by.payload.document_id)
       end
@@ -147,8 +149,9 @@ module Documents
 
       after(SCAN_TIMEOUT => TimeOutScan)
 
-      command TimeOutScan => ScanFailed do
+      command TimeOutScan => ScanFailed | StepFailed do
         event StepFailed, step: 'scanning', reason: "The scan took longer than #{SCAN_TIMEOUT}"
+        event ScanFailed
       end
 
       command DiscardDocument => Discarded

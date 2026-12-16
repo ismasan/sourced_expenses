@@ -28,14 +28,14 @@ GIT
 
 GIT
   remote: https://github.com/ismasan/sourced.git
-  revision: 29d3a8df879ccc07c7d84a16e0a265b09c436da0
+  revision: f5e39665298350c6aa69ab9464ee15080569c91f
   specs:
     sourced (0.0.1)
       async
-      plumb (>= 0.4.1)
+      plumb (>= 0.5.0)
       sequel
-      sourced-component (~> 0.1, >= 0.1.5)
-      sourced-message (>= 0.6.0)
+      sourced-component (~> 0.1, >= 0.1.6)
+      sourced-message (>= 0.6.2)
       sqlite3 (>= 2.10.2)
 
 GEM
@@ -70,7 +70,7 @@ GEM
       bigdecimal
       samovar (~> 2.1)
     base64 (0.3.0)
-    bigdecimal (4.1.3)
+    bigdecimal (4.1.4)
     brotli (0.9.3)
     concurrent-ruby (1.3.8)
     console (1.38.0)
@@ -127,7 +127,7 @@ GEM
       prism (>= 1.3.0)
       rdoc (>= 4.0.0)
       reline (>= 0.4.2)
-    json (3.2.0)
+    json (3.3.1)
     localhost (1.8.0)
       bake
     logger (1.7.0)
@@ -142,7 +142,7 @@ GEM
     phlex (2.4.3)
       refract (~> 1.0)
       zeitwerk (~> 2.7)
-    plumb (0.4.2)
+    plumb (0.5.0)
       bigdecimal
       concurrent-ruby
     pp (0.6.4)
@@ -218,15 +218,15 @@ GEM
     samovar (2.5.1)
       console (~> 1.0)
     schematist (1.1.0)
-    sequel (5.110.0)
+    sequel (5.111.1)
       bigdecimal
-    sourced-component (0.1.5)
+    sourced-component (0.1.6)
       plumb (~> 0.4)
       sourced-message
       tsort (~> 0.2)
-    sourced-message (0.6.0)
+    sourced-message (0.6.2)
       fugit
-      plumb (>= 0.4.1)
+      plumb (>= 0.5)
     sqlite3 (2.10.2-aarch64-linux-gnu)
     sqlite3 (2.10.2-aarch64-linux-musl)
     sqlite3 (2.10.2-arm-linux-gnu)
@@ -281,7 +281,7 @@ CHECKSUMS
   async-utilization (0.5.0) sha256=96c347634e09edcbcb7f70cf8c5a1ae058c64d88186341e3f924a44440f95981
   bake (0.25.0) sha256=a47bdc6a26addc048827debc36fe27bb4d5d71ac2958ad910b5386e9baf49869
   base64 (0.3.0) sha256=27337aeabad6ffae05c265c450490628ef3ebd4b67be58257393227588f5a97b
-  bigdecimal (4.1.3) sha256=61ebe1e5e559bdc3cc6f2c0ee7f427321fc838f59611c294356eb04d6e21cf66
+  bigdecimal (4.1.4) sha256=786b23cdc1f7d300c68400d618781cf8c812a5eceb657e7792774569a8cae593
   brotli (0.9.3) sha256=645eb1ebb7b3776ed4f794f636cc21ab0a0923f6f8e87eff2b111e70bbe02607
   concurrent-ruby (1.3.8) sha256=b2f1be836e968ccc78ccfce277ea79c72a88633f22306782c16ff23fb415d1e1
   console (1.38.0) sha256=35b82f59130e95e9be6b832d9e539c8b3988fc192e4a8e9a86ab4922f44ad5de
@@ -304,7 +304,7 @@ CHECKSUMS
   io-event (1.22.3) sha256=1b12f144898bd36b689ee1e0898750fc04adf039188c7e24a05f21fa63cc6adb
   io-stream (0.14.0) sha256=07d9b13ea2066ccbbc761fff8d69ad5a31e47561d31e02cc271f3ed9c1a8f1cd
   irb (1.19.0) sha256=55ee56acbdd6c9fe06a2e6909f46a24e5c41f45f16906bab04e8049cf46f1d27
-  json (3.2.0) sha256=4a4e222a9ee6ffb296ab3171b6b39d85fec83afc4e7b57eee17edf68c74aec87
+  json (3.3.1) sha256=004ae4a1c1b110632839e176f9307b9fba95852ec92b27fbfe897e09db94ba04
   localhost (1.8.0) sha256=df7ea825b4f64949c588c17efac86bc47ddc4460d723778abe933b71759b2701
   logger (1.7.0) sha256=196edec7cc44b66cfb40f9755ce11b392f21f7967696af15d274dde7edff0203
   marcel (2.1.0) sha256=f8b0327111dc7e516331eeefe052e981ce50e2bd826c1042a53cdf047fcc3512
@@ -313,7 +313,7 @@ CHECKSUMS
   net-protocol (0.4.0) sha256=f9f90c8c6f64794a45160bf422177a336db12809de3beeeaa26b88fcd2e8c853
   openssl (4.0.2) sha256=1037ad2868ae58df9ad917891c0c0f9815a1172f6846d4bcdd508e4c2ee747c2
   phlex (2.4.3) sha256=dd251ef37d5586841888c72e5cb4c5f3bb08accb06f34aee379aaac25c823366
-  plumb (0.4.2) sha256=c83458005e424ea6d6b98e66dd59ff3921268fbab876fdc9d51b389968862113
+  plumb (0.5.0) sha256=1bc1c33ff59f628d4a3fc384b12b2a49617659d974f84cecdde30da7538932b7
   pp (0.6.4) sha256=dfcb0fce700c41456265922884f9fe195d7fbb0674a3578e6c0f69588e82b570
   prettyprint (0.2.1) sha256=d555d57ea6d7cf001d4774b693546a6bd88bec1e778ddffb5c60b68ceec4b7d4
   prism (2.1.0) sha256=1c0a7c6dea0e93183390fb123f007564dbe663198e2f86ad87204151147601f3
@@ -347,11 +347,11 @@ CHECKSUMS
   ruby_llm (2.2.2) sha256=e08da09150bc11e15b294a7628b8295e0813d7f611ca97f74dcb1286ba7cdc79
   samovar (2.5.1) sha256=8a9fc41eb8868084f0321eb41678c485cfbc7d282fb306c0be67c3284b1d2394
   schematist (1.1.0) sha256=905d8f0286830926e77e0d631bee325ee741c4b99640bc99735593b40ba73e7b
-  sequel (5.110.0) sha256=c316335b352adb4109bb02ade237b1a6dbd493493def34542ce05893f62138ae
+  sequel (5.111.1) sha256=0dfe8b7e2d517e195604e62a8e531b29c451ce749aabc02178828c33a95d8b06
   sidereal (0.1.0)
   sourced (0.0.1)
-  sourced-component (0.1.5) sha256=515e7f6461d3966d8517fa1caa8c3eba9cf3554ada0a39eee0d187d578a64efb
-  sourced-message (0.6.0) sha256=dd8d7b4a72baf44dc2abcc3ca81183eb671a9b1947395d2d82ec40f74aab3be8
+  sourced-component (0.1.6) sha256=61231997ced1f5e6bbfae0cae280190e198798bdfe4adb0c2c016248d077b852
+  sourced-message (0.6.2) sha256=4be3c273753f679d0c793d80398c5727975551b9d208f9b1d10d2188dd1b2753
   sourced-ui (0.1.0)
   sqlite3 (2.10.2-aarch64-linux-gnu) sha256=e9aea2c2b3476fc875dd8a89313a9a2862818519c0186bfb5b56d6f57bb08d98
   sqlite3 (2.10.2-aarch64-linux-musl) sha256=4986fc40cdf21342362b72a941df28e95cfe0e644f3ad2532d948b157c39dbee

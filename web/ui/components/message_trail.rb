@@ -39,17 +39,18 @@ module UI
         metadata = row[:metadata] ? JSON.parse(row[:metadata]) : {}
         Entry.new(position: row[:position], id: row[:message_id], type: row[:message_type],
                   causation_id: row[:causation_id], producer: metadata['producer'], payload:,
-                  created_at: time(row[:created_at]), kind: kind(row[:message_type], payload))
+                  created_at: time(row[:created_at]), kind: kind(row[:message_type], metadata))
       end
 
       # SQLite keeps it as ISO 8601 text.
       def self.time(value) = value.is_a?(Time) ? value : Time.iso8601(value.to_s)
 
-      def self.kind(type, payload)
+      # A machine's state event keeps where it moved in its metadata.
+      def self.kind(type, metadata)
         klass = Sourced::Message.registry[type]
         if klass.nil? then :unknown
         elsif klass <= Sourced::Command then :command
-        elsif klass <= Sourced::Machine::State && payload.key?('target') then :checkpoint
+        elsif metadata.dig('__local', 'transition') then :checkpoint
         else :data
         end
       end

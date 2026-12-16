@@ -167,8 +167,11 @@ Sequel::Migrator.run(Sidereal.config['db'], File.expand_path('../db/migrations',
 module MachineHelpers
   # The state event +machine+ appends moving to +to+ (a path), as a
   # decision would build it: the target's own class, a part's included.
-  def moved(machine, trigger, from:, to:, exited: [], entered: [to], **keys)
-    machine.tree.node_at(to).key.new(payload: { **keys, trigger:, source: from, target: to, exited:, entered: })
+  def moved(machine, trigger, from:, to:, exited: [], entered: [to], **payload)
+    machine.tree.node_at(to).key.new(
+      payload:,
+      metadata: Sourced::Machine::Transitional.metadata(trigger:, source: from, target: to, exited:, entered:)
+    )
   end
 
   # +given+ plus the events +machine+ appends deciding +commands+ one after
