@@ -46,6 +46,16 @@ RSpec.describe FreeAgent::UploadMapping do
     expect(attributes(doc(untaxed_cents: 0))).not_to have_key(:manual_sales_tax_amount)
   end
 
+  # 78.99 at 20% has 13.165 of VAT, which the receipt rounds down: from
+  # the rate FreeAgent would book 13.17, so the VAT goes as an amount.
+  it 'sends the VAT as an amount when the receipt rounds a standard rate the other way' do
+    rounded_down = doc(net_price_cents: 6583, tax_amount_cents: 1316)
+
+    expect(attributes(rounded_down)).to include(gross_value: '-78.99', ec_status: 'UK/Non-EC', manual_sales_tax_amount: '13.16')
+    expect(attributes(rounded_down)).not_to have_key(:sales_tax_rate)
+    expect(attributes(doc(net_price_cents: 6582, tax_amount_cents: 1317))).to include(sales_tax_rate: '20.0')
+  end
+
   it 'books the other treatments as FreeAgent has them' do
     expect(attributes(doc(treatment: 'reverse_charge', tax_amount_cents: 0))).to include(ec_status: 'Reverse Charge')
     expect(attributes(doc(treatment: 'reverse_charge', incurred_on: Date.new(2020, 6, 1)))).to include(ec_status: 'EC Services')

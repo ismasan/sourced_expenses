@@ -25,9 +25,11 @@ module FreeAgent
   #     domestic        UK/Non-EC, at FreeAgent's standard rate the figures
   #                     make (20%, 5%, 0%), in the company's currency only;
   #                     with part of it untaxed (a tip), the rate of the
-  #                     rest, its VAT sent as an amount
+  #                     rest; its VAT sent as an amount
   #                     (manual_sales_tax_amount), FreeAgent taking that
-  #                     over the rate
+  #                     over the rate, when the rate wouldn't make it
+  #                     exactly (a tip, or the receipt rounding the other
+  #                     way)
   #     reverse_charge  Reverse Charge (EC Services before 2021)
   #     no_vat          UK/Non-EC, zero rated
   #     foreign_vat     UK/Non-EC, out of scope: not reclaimable here
@@ -51,6 +53,7 @@ module FreeAgent
     ATTACHMENT_MAX_BYTES = 5_000_000
 
     STANDARD_RATES = [20, 5, 0].freeze
+    PENNY = BigDecimal('0.01')
     REVERSE_CHARGE_FROM = Date.new(2021, 1, 1)
 
     # @param doc [Expenses::ExpenseState] a filed expense
@@ -105,13 +108,16 @@ module FreeAgent
     end
 
     # Its VAT, as FreeAgent's attributes: the standard rate whose VAT on
-    # the gross is exactly the VAT filed, to the penny, as FreeAgent works
-    # it out from the rate. With part of it untaxed, the rate is of the
-    # rest, and the VAT goes as an amount: from the rate, FreeAgent would
-    # charge it on the untaxed part too. Anything else would book a
-    # different VAT. FreeAgent ignores a rate on an expense in another
-    # currency than the company's, wanting the VAT as an amount in its
-    # own: not something to guess.
+    # the gross is the VAT filed, to under a penny: a receipt may round
+    # the half penny of 78.99 at 20% (13.165) down. When FreeAgent, working
+    # it out from the rate and rounding, would book exactly the VAT filed,
+    # the rate goes; otherwise the VAT goes as an amount, which FreeAgent
+    # takes over the rate: a receipt rounded the other way, or with part
+    # of it untaxed (a tip), the rate being of the rest, FreeAgent would
+    # charge VAT on the tip too. Anything further off isn't a standard
+    # rate. FreeAgent ignores a rate on an expense in another currency
+    # than the company's, wanting the VAT as an amount in its own: not
+    # something to guess.
     def self.domestic(filed, net, tax, company_currency)
       return { ec_status: 'UK/Non-EC', sales_tax_rate: '0.0' } if tax.zero?
       if company_currency.nil? || filed[:currency] != company_currency
@@ -124,13 +130,15 @@ module FreeAgent
       end
 
       taxed = net + tax - untaxed
-      standard = STANDARD_RATES.find { it.positive? && (taxed * it / (100 + it)).round(2) == tax }
+      standard = STANDARD_RATES.find { it.positive? && (taxed * it / (100 + it) - tax).abs < PENNY }
       unless standard
         raise Refused, "VAT of #{format('%.2f', tax)} on #{format('%.2f', taxed)} isn’t one of FreeAgent’s " \
-                       'standard rates exactly: if part of it had no VAT (a tip, say), say how much, ' \
+                       'standard rates: if part of it had no VAT (a tip, say), say how much, ' \
                        'or enter this one on FreeAgent'
       end
-      return { ec_status: 'UK/Non-EC', sales_tax_rate: format('%.1f', standard) } if untaxed.zero?
+      if untaxed.zero? && (taxed * standard / (100 + standard)).round(2) == tax
+        return { ec_status: 'UK/Non-EC', sales_tax_rate: format('%.1f', standard) }
+      end
 
       { ec_status: 'UK/Non-EC', manual_sales_tax_amount: format('%.2f', tax) }
     end
