@@ -163,12 +163,10 @@ module UI
               span(class: 'upload__drop') { ' Or pick them:' }
             end
             div(class: 'upload__pick') do
-              # Not f.file_field: the same input, taking many files, which
-              # UPLOAD sends one at a time as the command's one file.
-              f.send(:with_errors, :file) do |id|
-                input(id:, type: 'file', name: 'command[payload][file]', multiple: true, required: true,
-                      accept: Documents::Upload::ACCEPTED_TYPES.join(','), 'aria-label': 'Receipts or invoices')
-              end
+              # Takes many files, which UPLOAD sends one at a time as the
+              # command's one file.
+              f.file_field :file, multiple: true, required: true, accept: Documents::Upload::ACCEPTED_TYPES.join(','),
+                                  'aria-label': 'Receipts or invoices'
               # !! because data-attr only drops an attribute for false or null.
               button(type: :submit, class: 'button button--primary', data: { 'attr:disabled' => '!!$_uploading' }) { 'Upload' }
             end

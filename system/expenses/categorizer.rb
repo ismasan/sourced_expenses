@@ -61,25 +61,11 @@ module Expenses
     evolve(E::ExpenseVoided) { |_state, _evt| nil }
     evolve(E::Discarded) { |_state, _evt| nil }
 
-    reaction E::ExpenseDrafted => E::SuggestCategory | E::FailCategorization | nil do |state, drafted|
-      categorize(drafted, state)
-    end
-
-    # Its document read again: a new description to suggest for.
-    reaction E::ExpenseRedrafted => E::SuggestCategory | E::FailCategorization | nil do |state, redrafted|
-      categorize(redrafted, state)
-    end
-
-    reaction E::ExpenseImported => E::SuggestCategory | E::FailCategorization | nil do |state, imported|
-      categorize(imported, state)
-    end
-
-    reaction E::ImportedExpenseChanged => E::SuggestCategory | E::FailCategorization | nil do |state, changed|
-      categorize(changed, state)
-    end
-
-    reaction E::ExpenseEntered => E::SuggestCategory | E::FailCategorization | nil do |state, entered|
-      categorize(entered, state)
+    # New figures, whatever they came with (redrafted: its document read
+    # again): a description to suggest for.
+    reaction E::ExpenseDrafted | E::ExpenseRedrafted | E::ExpenseEntered | E::ExpenseImported | E::ImportedExpenseChanged =>
+             E::SuggestCategory | E::FailCategorization | nil do |state, evt|
+      categorize(evt, state)
     end
 
     private

@@ -221,10 +221,11 @@ end
 #
 # See https://rubydoc.info/gems/rspec-core/RSpec/Core/Configuration
 # The channels a rendered page's live updates stream subscribes to, from the
-# token the layout signed into its URL; nil for a page with no stream.
+# token the layout signed into its URL (in the _stream_url signal); nil for a
+# page with no stream.
 module StreamHelpers
   def stream_channels(body)
-    token = body[%r{/_updates/([^'"]+)'}, 1] or return
+    token = body[%r{/_updates/([\w.-]+)}, 1] or return
     Sidereal.signer.verify(token, purpose: Sidereal::Page::STREAM_PURPOSE)['channels']
   end
 end
