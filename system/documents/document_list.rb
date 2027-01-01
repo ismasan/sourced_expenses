@@ -72,13 +72,14 @@ module Documents
       row&.merge(machine: JSON.parse(row[:machine]))
     end
 
-    D.transition_classes.each do |klass|
-      evolve klass do |row, evt|
-        row[:document_id] = evt.payload.document_id
-        row[:machine] = (row[:machine] - evt.transition.exited) | evt.transition.entered
-        row[:updated_at] = evt.created_at
-      end
+    # Where it is now. A state with data to keep has an evolve block of its
+    # own, below, that starts with this: a class has only one.
+    MOVE = proc do |row, evt|
+      row[:document_id] = evt.payload.document_id
+      row[:machine] = (row[:machine] - evt.transition.exited) | evt.transition.entered
+      row[:updated_at] = evt.created_at
     end
+    D.transition_classes.each { |state| evolve state, &MOVE }
 
     evolve D::DocumentUploaded do |row, evt|
       row.merge!(evt.payload.to_h.slice(:document_id, :filename, :content_type, :file_ref))
@@ -86,7 +87,8 @@ module Documents
     end
 
     # A rescan starts from nothing.
-    evolve D::ScanRequested do |row, _evt|
+    evolve D::Queued do |row, evt|
+      instance_exec(row, evt, &MOVE)
       row.merge!(failure: nil, rejection: nil, description: nil, vendor: nil, total_cents: nil, currency: nil,
                  incurred_on: nil)
     end
@@ -99,7 +101,8 @@ module Documents
       row[:rejection] = evt.payload.explanation unless evt.payload.is_invoice_or_receipt
     end
 
-    evolve S::ExtractionRecorded do |row, evt|
+    evolve S::CheckingExtraction do |row, evt|
+      instance_exec(row, evt, &MOVE)
       total = evt.payload.total_amount
       row.merge!(
         description: evt.payload.description,

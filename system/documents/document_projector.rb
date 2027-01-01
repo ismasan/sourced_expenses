@@ -26,7 +26,7 @@ module Documents
       doc.filing_country = evt.payload.filing_country
     end
 
-    evolve D::ScanRequested do |doc, evt|
+    evolve D::Queued do |doc, evt|
       doc.start_scan(evt.payload.reference_date)
     end
 
@@ -36,11 +36,11 @@ module Documents
 
     # ---- The scan ----
 
-    evolve S::FilePrepared do |doc, evt|
+    evolve S::Extracting do |doc, evt|
       doc.processed_file_ref = evt.payload.processed_file_ref
     end
 
-    evolve S::ExtractionRecorded do |doc, evt|
+    evolve S::CheckingExtraction do |doc, evt|
       doc.extraction = evt.payload.to_h.except(:expense_id)
     end
 

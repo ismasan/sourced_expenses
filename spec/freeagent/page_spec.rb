@@ -70,7 +70,7 @@ module Expenses
                         icmd(import::CompleteFetch, page: 1, count: 2, latest_updated_at: Time.utc(2026, 11, 20, 10)))
       # As stored before +fresh+ was counted: none on its events.
       old = history.map do |msg|
-        next msg unless msg.is_a?(import::PageFetched) || msg.is_a?(import::SyncCompleted)
+        next msg unless msg.is_a?(import::PageFetched) || msg.is_a?(import::Idle)
 
         msg.class.new(**msg.to_h, payload: msg.payload.to_h.except(:fresh))
       end

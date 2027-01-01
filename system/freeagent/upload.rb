@@ -9,14 +9,14 @@ module FreeAgent
   # it moves on what the expense records (ExpenseUploaded,
   # ExpenseUploadFailed, ExpenseUploadDeleted, for FreeAgent).
   #
-  #   initial, uploaded, failed ─on ExpenseFiled [uploads on]─▶ uploading
+  #   initial, uploaded, failed ─on Filed [uploads on]─▶ uploading
   #   uploading ─on ExpenseUploaded─▶ uploaded, or uploading again (filed
   #             │                     again meanwhile), or deleting (voided meanwhile)
   #             ├on ExpenseUploadFailed─▶ failed
   #             └after 5m: TimeOutUpload─▶ failed (recording why on the expense)
   #   initial (filed, never uploaded) ─UploadExpense─▶ uploading
   #   failed ─RetryUpload─▶ uploading
-  #   uploaded, failed (once there) ─on ExpenseVoided─▶ deleting
+  #   uploaded, failed (once there) ─on Voided─▶ deleting
   #   deleting ─on ExpenseUploadDeleted─▶ deleted
   #            ├on ExpenseUploadFailed─▶ not_deleted ─RetryDelete─▶ deleting
   #            └after 5m: TimeOutDelete─▶ not_deleted
@@ -80,7 +80,7 @@ module FreeAgent
     # ---- Its state ----
 
     # +imported+: from FreeAgent, so never uploaded. +latest_filing+, the
-    # id of its latest ExpenseFiled, and +uploading_filing+ the one being
+    # id of its latest Filed, and +uploading_filing+ the one being
     # uploaded: filed again meanwhile, it's uploaded again. +external_id+
     # and +external_url+ (its page), once it's on FreeAgent; +attached+, the
     # name of its document's file once that's there too, or
@@ -97,8 +97,8 @@ module FreeAgent
       run[:imported] = true if evt.payload.source == DESTINATION
     end
 
-    evolve(E::ExpenseFiled) { |run, evt| run[:latest_filing] = evt.id }
-    evolve(E::ExpenseVoided) { |run, _evt| run[:voided] = true }
+    evolve(E::Filed) { |run, evt| run[:latest_filing] = evt.id }
+    evolve(E::Voided) { |run, _evt| run[:voided] = true }
 
     evolve Uploading do |run, evt|
       run[:uploading_filing] = run[:latest_filing]
@@ -136,7 +136,7 @@ module FreeAgent
     # FreeAgent connected, or a correction to one uploaded by hand. Never
     # one imported from FreeAgent.
     FILED = proc do
-      on E::ExpenseFiled => Uploading | nil do |run, filed|
+      on E::Filed => Uploading | nil do |run, filed|
         next if run[:imported]
         next unless run[:by_hand] ? freeagent.connected? : uploads_on_for?(filed)
 
@@ -146,7 +146,7 @@ module FreeAgent
 
     # Voided here, once it's on FreeAgent: deleted there too.
     VOIDED = proc do
-      on E::ExpenseVoided => Deleting | nil do |run, _voided|
+      on E::Voided => Deleting | nil do |run, _voided|
         next unless run[:external_id] && freeagent.connected?
 
         event Deleting

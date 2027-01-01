@@ -264,7 +264,7 @@ module Expenses
       # Its upload, entered (a filing claimed), then moved to +to+ by +event+
       # (what the expense recorded), in the store.
       def upload!(event, to:)
-        store.append([moved(uploader, Expense::ExpenseFiled.type, from: 'initial', to: 'uploading', expense_id:),
+        store.append([moved(uploader, Expense::Filed.type, from: 'initial', to: 'uploading', expense_id:),
                       event, moved(uploader, event.class.type, from: 'uploading', to:, expense_id:)])
       end
 

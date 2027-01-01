@@ -15,7 +15,7 @@ module Expenses
   # (EnterExpense, a UUID: ExpenseEntered), another system's expense is
   # imported (ImportExpense, the source's name and its id there, e.g.
   # freeagent-123: ExpenseImported, then CategoryChosen,
-  # VatTreatmentConfirmed and ExpenseFiled: its source's books are trusted,
+  # VatTreatmentConfirmed and Filed: its source's books are trusted,
   # so it's filed as it is there).
   #
   #   initial ─DraftExpenseFromDocument | EnterExpense | ImportExpense─▶ reviewing ─done─▶ reviewed ─SaveExpense─▶ filed ⟲ SaveExpense
@@ -60,9 +60,27 @@ module Expenses
     CategoryConfirmed = State(:category_confirmed)
     VatConfirmed = State(:vat_confirmed)
     Reviewed = State(:reviewed)
-    Filed = State(:filed)
+
+    # The figures as filed, the first time or again after a correction:
+    # each filing enters it.
+    Filed = State(:filed) do
+      attribute :description, String
+      attribute :net_price_cents, Integer
+      attribute :tax_amount_cents, Integer
+      attribute :untaxed_cents, Types::Integer.nullable.default(nil)
+      attribute :tax_description, Types::String.nullable
+      attribute :currency, String
+      attribute :incurred_on, Date
+      attribute :supplier_country_code, Types::String.nullable
+      attribute :reverse_charge, Types::Boolean
+      attribute :payment_reference, Types::String.nullable
+    end
+
     Discarded = State(:discarded)
-    Voided = State(:voided)
+
+    Voided = State(:voided) do
+      attribute :reason, String
+    end
 
     # ---- Commands ----
 
@@ -128,11 +146,6 @@ module Expenses
     # Not an expense after all, before it's filed. Once filed, it's voided.
     DiscardExpense = Command(:discard_expense)
 
-    # The filed total in the reporting currency, from
-    # Expenses::CurrencyConverter: the amount it converted (currency,
-    # amount_cents, incurred_on), what it came to in which currency, and at
-    # what rate. Only records data: refused once the expense isn't filed,
-    # and ignored if the filed amount has changed since.
     # Uploaded to +destination+ (another system's name, e.g. freeagent),
     # created there or updated: its id there, and its page there, if known;
     # its document's file, if sent with it, or why it couldn't be.
@@ -157,6 +170,11 @@ module Expenses
       attribute :destination, Types::String.present
     end
 
+    # The filed total in the reporting currency, from
+    # Expenses::CurrencyConverter: the amount it converted (currency,
+    # amount_cents, incurred_on), what it came to in which currency, and at
+    # what rate. Only records data: refused once the expense isn't filed,
+    # and ignored if the filed amount has changed since.
     RecordConversion = Command(:record_conversion) do
       attribute :currency, CurrencyCode
       attribute :amount_cents, Integer
@@ -333,25 +351,8 @@ module Expenses
       reference :document_id, String
     end
 
-    ExpenseFiled = Event(:expense_filed) do
-      attribute :description, String
-      attribute :net_price_cents, Integer
-      attribute :tax_amount_cents, Integer
-      attribute :untaxed_cents, Types::Integer.nullable.default(nil)
-      attribute :tax_description, Types::String.nullable
-      attribute :currency, String
-      attribute :incurred_on, Date
-      attribute :supplier_country_code, Types::String.nullable
-      attribute :reverse_charge, Types::Boolean
-      attribute :payment_reference, Types::String.nullable
-    end
-
     VatTreatmentConfirmed = Event(:vat_treatment_confirmed) do
       attribute :treatment, String
-    end
-
-    ExpenseVoided = Event(:expense_voided) do
-      attribute :reason, String
     end
 
     ConversionRecorded = Event(:conversion_recorded) do
@@ -422,12 +423,6 @@ module Expenses
       command(RecordUploadDeletion => ExpenseUploadDeleted) { |_doc, cmd| event ExpenseUploadDeleted, cmd.payload }
     end
 
-    # Saving the form, the first time or again once filed.
-    FILE_EXPENSE = proc do |_doc, cmd|
-      event ExpenseFiled, cmd.payload
-      event Filed
-    end
-
     # The model's category, whenever it lands. A person's choice is never
     # replaced by a suggestion, and repeats change nothing.
     SUGGEST_CATEGORY = proc do
@@ -473,11 +468,11 @@ module Expenses
       confirm = !doc.vat_treatment_confirmed? || doc.vat_treatment != treatment
       event CategoryChosen, category: category if choose
       event VatTreatmentConfirmed, treatment: treatment if confirm
-      event ExpenseFiled, cmd.payload
+      event Filed, cmd.payload
     end
 
-    # What filing an import appends (FILE_IMPORT), the state aside.
-    IMPORT_FILING = [CategoryChosen, VatTreatmentConfirmed, ExpenseFiled].freeze
+    # What filing an import appends (FILE_IMPORT).
+    IMPORT_FILING = [CategoryChosen, VatTreatmentConfirmed, Filed].freeze
 
     # Its source's expense again: changed there, or not. Only for the same
     # source and id; the same figures again change nothing. A change that
@@ -485,24 +480,19 @@ module Expenses
     # category and VAT treatment confirmed: in review, or filed again once
     # filed.
     REIMPORT = proc do
-      command ImportExpense => [Filed, ImportedExpenseChanged, *IMPORT_FILING, nil] do |doc, cmd|
+      command ImportExpense => [ImportedExpenseChanged, *IMPORT_FILING, nil] do |doc, cmd|
         next unless doc.import_changed?(cmd.payload.to_h.except(:expense_id))
 
-        filed = !doc.filed.nil?
         event ImportedExpenseChanged, cmd.payload
-        next unless ExpenseState.complete_import?(cmd.payload.to_h)
-
-        instance_exec(doc, cmd, &FILE_IMPORT)
-        event Filed unless filed
+        instance_exec(doc, cmd, &FILE_IMPORT) if ExpenseState.complete_import?(cmd.payload.to_h)
       end
     end
 
     initial do
-      command ImportExpense => [Filed, Reviewing, ExpenseImported, *IMPORT_FILING] do |doc, cmd|
+      command ImportExpense => [Reviewing, ExpenseImported, *IMPORT_FILING] do |doc, cmd|
         event ExpenseImported, cmd.payload
         if ExpenseState.complete_import?(cmd.payload.to_h)
           instance_exec(doc, cmd, &FILE_IMPORT)
-          event Filed
         else
           event Reviewing
         end
@@ -556,7 +546,7 @@ module Expenses
 
     # Category and VAT treatment confirmed: ready to file.
     state Reviewed do
-      command SaveExpense => Filed | ExpenseFiled, &FILE_EXPENSE
+      command SaveExpense => Filed
       instance_exec(&SUGGEST_CATEGORY)
       instance_exec(&CHANGE_REVIEW)
       instance_exec(&REDRAFT)
@@ -568,15 +558,12 @@ module Expenses
     # VAT treatment stay as confirmed, unless a person changes them. A new
     # draft changes nothing: what was filed stands.
     state Filed do
-      command SaveExpense => Filed | ExpenseFiled, &FILE_EXPENSE
+      command SaveExpense => Filed
       instance_exec(&REIMPORT)
       instance_exec(&SUGGEST_CATEGORY)
       instance_exec(&CHANGE_REVIEW)
 
-      command VoidExpense => Voided | ExpenseVoided do |_doc, cmd|
-        event ExpenseVoided, cmd.payload
-        event Voided
-      end
+      command VoidExpense => Voided
 
       instance_exec(&RECORD_UPLOAD)
 

@@ -121,7 +121,7 @@ module Expenses
 
     # Filed, or filed again after a correction. The conversion stays if the
     # total it's for does.
-    evolve Expense::ExpenseFiled do |row, evt|
+    evolve Expense::Filed do |row, evt|
       p = evt.payload
       filed = { currency: p.currency, amount_cents: p.net_price_cents + p.tax_amount_cents, incurred_on: p.incurred_on }
       row.merge!(reporting_currency: nil, reporting_cents: nil) unless row.slice(*filed.keys) == filed
@@ -137,7 +137,7 @@ module Expenses
       row.merge!(reporting_currency: p.reporting_currency, reporting_cents: p.reporting_cents, updated_at: evt.created_at)
     end
 
-    evolve Expense::ExpenseVoided do |row, _evt|
+    evolve Expense::Voided do |row, _evt|
       row[:voided] = true
     end
 

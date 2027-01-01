@@ -24,8 +24,8 @@ module FreeAgent
   # expense again is harmless: importing it again changes nothing.
   #
   # Its events record each run: SyncStarted (from when), PageFetched,
-  # SyncCompleted (the new cursor), SyncFailed. FreeAgent's tokens are never
-  # in them: they're Tokens'.
+  # and how it ended, the state it's left in: Idle (the new cursor) or Failed
+  # (why). FreeAgent's tokens are never in them: they're Tokens'.
   class Import < Sourced::Machine
     extend Sidereal::Deps
 
@@ -53,8 +53,19 @@ module FreeAgent
     # ---- States ----
 
     Fetching = State(:fetching)
-    Idle = State(:idle)
-    Failed = State(:failed)
+
+    # A run finished. +cursor+: where the next one starts.
+    # +count+: every expense imported, read again or not; +fresh+, how many of
+    # them were new or changed (nil in a run recorded before it was counted).
+    Idle = State(:idle) do
+      attribute :cursor, Types::Time.nullable
+      attribute :count, Integer
+      attribute :fresh, Types::Integer.nullable.default(nil)
+    end
+
+    Failed = State(:failed) do
+      attribute :reason, String
+    end
 
     # ---- Commands ----
 
@@ -105,19 +116,6 @@ module FreeAgent
       attribute :latest_updated_at, Types::Time.nullable
     end
 
-    # +cursor+: where the next run starts.
-    # +count+: every expense imported, read again or not; +fresh+, how many of
-    # them were new or changed (nil in a run recorded before it was counted).
-    SyncCompleted = Event(:sync_completed) do
-      attribute :cursor, Types::Time.nullable
-      attribute :count, Integer
-      attribute :fresh, Types::Integer.nullable.default(nil)
-    end
-
-    SyncFailed = Event(:sync_failed) do
-      attribute :reason, String
-    end
-
     # ---- Its state ----
 
     # One account's imports are one partition, a run's events added to it
@@ -125,7 +123,7 @@ module FreeAgent
     # every SNAPSHOT_EVERY messages. Bump SNAPSHOT_VERSION whenever the
     # context's shape or its evolve blocks change.
     SNAPSHOT_EVERY = 100
-    SNAPSHOT_VERSION = 2
+    SNAPSHOT_VERSION = 3
 
     # The context (below), as a snapshot stores it: the store encodes it
     # through Plumb's JSON codec for this type, so its times are stored as
@@ -170,12 +168,12 @@ module FreeAgent
       run[:latest] = [run[:latest], evt.payload.latest_updated_at].compact.max
     end
 
-    evolve SyncCompleted do |run, evt|
+    evolve Idle do |run, evt|
       run.merge!(cursor: evt.payload.cursor, fetching: false, synced_at: evt.created_at, synced_count: evt.payload.count,
                  synced_fresh: evt.payload.fresh)
     end
 
-    evolve SyncFailed do |run, evt|
+    evolve Failed do |run, evt|
       run.merge!(fetching: false, failure: { reason: evt.payload.reason, at: evt.created_at })
     end
 
@@ -228,7 +226,7 @@ module FreeAgent
 
       # The run's totals are taken before PageFetched: appending an event
       # evolves +run+ with it.
-      command CompleteFetch => Fetching | Idle | PageFetched | SyncCompleted do |run, cmd|
+      command CompleteFetch => Fetching | Idle | PageFetched do |run, cmd|
         count = run[:count] + cmd.payload.count
         fresh = run[:fresh] + cmd.payload.fresh
         latest = [run[:latest], cmd.payload.latest_updated_at].compact.max
@@ -237,19 +235,14 @@ module FreeAgent
         if cmd.payload.next_page
           event Fetching
         else
-          event SyncCompleted, cursor: latest || cursor, count: count, fresh: fresh
-          event Idle
+          event Idle, cursor: latest || cursor, count: count, fresh: fresh
         end
       end
 
-      command FailFetch => Failed | SyncFailed do |_run, cmd|
-        event SyncFailed, cmd.payload
-        event Failed
-      end
+      command FailFetch => Failed
 
-      command TimeOutFetch => Failed | SyncFailed do
-        event SyncFailed, reason: "Reading FreeAgent took longer than #{FETCH_TIMEOUT}"
-        event Failed
+      command TimeOutFetch => Failed do
+        event Failed, reason: "Reading FreeAgent took longer than #{FETCH_TIMEOUT}"
       end
     end
 

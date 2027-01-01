@@ -32,7 +32,7 @@ module Expenses
       decided(Expense, { expense_id: }, *commands, given:).tap { store.append(it - given) }
     end
 
-    def last_filed(messages) = messages.reverse.find { it.is_a?(E::ExpenseFiled) }
+    def last_filed(messages) = messages.reverse.find { it.is_a?(E::Filed) }
 
     # What the converter dispatches for +event+: one message, or none.
     def dispatched(event)

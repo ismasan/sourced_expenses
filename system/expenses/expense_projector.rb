@@ -34,7 +34,7 @@ module Expenses
     # ---- Filed ----
 
     # What was saved is the form from now on.
-    evolve E::ExpenseFiled do |doc, evt|
+    evolve E::Filed do |doc, evt|
       doc.filed = evt.payload.to_h.except(:expense_id)
       doc.draft = doc.filed
       doc.forget_stale_conversion

@@ -33,19 +33,6 @@ module Documents
     class Scanning < Sourced::Machine::Part
       part_of Document
 
-      # ---- States ----
-
-      Preparing = State(:preparing)
-      Extracting = State(:extracting)
-      CheckingExtraction = State(:checking_extraction)
-      Verifying = State(:verifying)
-      CheckingDate = State(:checking_date)
-      RecheckingDate = State(:rechecking_date)
-      Cleaning = State(:cleaning)
-      Scanned = State(:scanned)
-      NotAnInvoice = State(:not_an_invoice)
-      Failed = State(:failed)
-
       # The extraction as the model returned it, EXTRACTION_SCHEMA's fields.
       # Everything is nullable (a missing key is nil) and amounts are any
       # number: refusing a bad extraction at the command would skip the
@@ -70,6 +57,29 @@ module Documents
         reverse_charge: Types::Boolean.nullable,
         payment_reference: Types::String.nullable
       }.transform_values { it.default(nil) }.freeze
+
+      # ---- States ----
+
+      Preparing = State(:preparing)
+
+      # The file is ready to read.
+      Extracting = State(:extracting) do
+        attribute :processed_file_ref, String
+        attribute :downsized, Types::Boolean
+      end
+
+      # The model's reading.
+      CheckingExtraction = State(:checking_extraction) do
+        EXTRACTION.each { |name, type| attribute name, type }
+      end
+
+      Verifying = State(:verifying)
+      CheckingDate = State(:checking_date)
+      RecheckingDate = State(:rechecking_date)
+      Cleaning = State(:cleaning)
+      Scanned = State(:scanned)
+      NotAnInvoice = State(:not_an_invoice)
+      Failed = State(:failed)
 
       DateCandidate = Types::Hash[
         date: String,
@@ -113,15 +123,6 @@ module Documents
 
       # ---- Events ----
 
-      FilePrepared = Event(:file_prepared) do
-        attribute :processed_file_ref, String
-        attribute :downsized, Types::Boolean
-      end
-
-      ExtractionRecorded = Event(:extraction_recorded) do
-        EXTRACTION.each { |name, type| attribute name, type }
-      end
-
       DocumentVerified = Event(:document_verified) do
         attribute :is_invoice_or_receipt, Types::Boolean
         attribute :explanation, String
@@ -148,10 +149,7 @@ module Documents
       # ---- The statechart ----
 
       started Preparing do
-        command CompletePreparation => Extracting | FilePrepared do |_doc, cmd|
-          event FilePrepared, cmd.payload
-          event Extracting
-        end
+        command CompletePreparation => Extracting
 
         command FailPreparation => Failed | StepFailed do |_doc, cmd|
           event StepFailed, step: 'preparing', reason: cmd.payload.reason
@@ -160,10 +158,7 @@ module Documents
       end
 
       state Extracting do
-        command CompleteExtraction => CheckingExtraction | ExtractionRecorded do |_doc, cmd|
-          event ExtractionRecorded, cmd.payload
-          event CheckingExtraction
-        end
+        command CompleteExtraction => CheckingExtraction
 
         command FailExtraction => Failed | StepFailed do |_doc, cmd|
           event StepFailed, step: 'extracting', reason: cmd.payload.reason

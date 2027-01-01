@@ -8,7 +8,7 @@ module Documents
   # the step is still to do is projection.current?: nothing evolved since.
   # Discarding appends only the state event, so it's evolved here to count.
   # Every other way out of a step appends an event DocumentProjector evolves
-  # (the step's result, a StepFailed, a rescan's ScanRequested).
+  # (the step's result, a StepFailed, a rescan's Queued).
   #
   # A subclass, so Discarded stays off DocumentProjector, which the Document
   # machine evolves with too.

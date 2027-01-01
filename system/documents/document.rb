@@ -32,7 +32,11 @@ module Documents
 
     # ---- States ----
 
-    Queued = State(:queued)
+    # Every scan starts here, the first and each rescan.
+    Queued = State(:queued) do
+      attribute :reference_date, Date
+    end
+
     Scanned = State(:scanned)
     Rejected = State(:rejected)
     ScanFailed = State(:scan_failed)
@@ -81,11 +85,6 @@ module Documents
       attribute :filing_country, String
     end
 
-    # Every scan starts with one, the first and each rescan.
-    ScanRequested = Event(:scan_requested) do
-      attribute :reference_date, Date
-    end
-
     # A scan step that went wrong, after its retries. Fatal or not depends
     # on the step: the chart decides where the scan goes next.
     StepFailed = Event(:step_failed) do
@@ -102,17 +101,13 @@ module Documents
     # ---- The statechart ----
 
     RESCAN = proc do
-      command Rescan => Queued | ScanRequested do |_doc, cmd|
-        event ScanRequested, cmd.payload
-        event Queued
-      end
+      command Rescan => Queued
     end
 
     initial do
-      command UploadDocument => Queued | DocumentUploaded | ScanRequested do |_doc, cmd|
+      command UploadDocument => Queued | DocumentUploaded do |_doc, cmd|
         event DocumentUploaded, cmd.payload
-        event ScanRequested, cmd.payload
-        event Queued
+        event Queued, cmd.payload
       end
     end
 

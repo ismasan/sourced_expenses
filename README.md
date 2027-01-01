@@ -35,21 +35,21 @@ stateDiagram-v2
 ```
 <!-- /mermaid -->
 
-`Expenses::Expense` (`system/expenses/expense.rb`) is one machine per expense, wherever it came from. Its events say what the expense is: `ExpenseDrafted` (tentative figures, a scan's reading, for a person to check), `ExpenseRedrafted` (new tentative figures: its document read again), `ExpenseEntered` (a person's own figures), `ExpenseFiled`. Where it came from is a fact of its own, `DocumentAttached`. Each source starts it with its own command, under an id of its choosing (`Types::ExpenseID`):
+`Expenses::Expense` (`system/expenses/expense.rb`) is one machine per expense, wherever it came from. Its events say what the expense is: `ExpenseDrafted` (tentative figures, a scan's reading, for a person to check), `ExpenseRedrafted` (new tentative figures: its document read again), `ExpenseEntered` (a person's own figures), `Filed`. Where it came from is a fact of its own, `DocumentAttached`. Each source starts it with its own command, under an id of its choosing (`Types::ExpenseID`):
 
 | Command | From | Appends |
 | --- | --- | --- |
 | `DraftExpenseFromDocument` | a document once read (its id is the document's); again for the same document while in review, after a rescan | `ExpenseDrafted` and `DocumentAttached`; after a rescan, `ExpenseRedrafted` |
 | `EnterExpense` | the new expense form (the UUID it was rendered with) | `ExpenseEntered` |
-| `ImportExpense` | another system's expense (`freeagent-<its id there>`), trusted as its books have it; again when changed there | `ExpenseImported`, `CategoryChosen`, `VatTreatmentConfirmed` and `ExpenseFiled` (just `ExpenseImported`, in review with suggestions, for one without a category, VAT treatment or description); once changed, `ImportedExpenseChanged`, and filed again, confirming what changed: the source wins over a correction here |
+| `ImportExpense` | another system's expense (`freeagent-<its id there>`), trusted as its books have it; again when changed there | `ExpenseImported`, `CategoryChosen`, `VatTreatmentConfirmed` and `Filed` (just `ExpenseImported`, in review with suggestions, for one without a category, VAT treatment or description); once changed, `ImportedExpenseChanged`, and filed again, confirming what changed: the source wins over a correction here |
 
 The same command again changes nothing, so a source can safely send it twice.
 
 <!-- mermaid Expenses::Expense -->
 ```mermaid
 stateDiagram-v2
-  [*] --> filed : ImportExpense
   [*] --> reviewing : ImportExpense
+  [*] --> filed : ImportExpense
   [*] --> reviewing : DraftExpenseFromDocument
   [*] --> reviewing : EnterExpense
   reviewing --> filed : ImportExpense

@@ -24,7 +24,7 @@ module Expenses
     # for it, if any. Filing again keeps the conversion for the same total.
     context { { filed: nil, converted: nil } }
 
-    evolve Expense::ExpenseFiled do |state, filed|
+    evolve Expense::Filed do |state, filed|
       state[:filed] = CurrencyConverter.amount(filed)
       state[:converted] = nil unless state[:converted]&.slice(:currency, :amount_cents, :incurred_on) == state[:filed]
     end
@@ -36,7 +36,7 @@ module Expenses
     # Nothing to keep: evolved so voiding counts as moving on for
     # projection.current?. A failure doesn't, so a group catching up tries
     # those again.
-    evolve(Expense::ExpenseVoided) { |_state, _evt| nil }
+    evolve(Expense::Voided) { |_state, _evt| nil }
 
     # What's converted: the filed total, VAT included.
     def self.amount(filed)
@@ -44,7 +44,7 @@ module Expenses
         incurred_on: filed.payload.incurred_on }
     end
 
-    reaction Expense::ExpenseFiled => Expense::RecordConversion | Expense::FailConversion | nil do |state, filed|
+    reaction Expense::Filed => Expense::RecordConversion | Expense::FailConversion | nil do |state, filed|
       # Corrected, voided or converted since (a new consumer group catching
       # up): no call to make. The machine checks again, since the expense
       # may move on while the rate is fetched.

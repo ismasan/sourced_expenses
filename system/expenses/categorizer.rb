@@ -57,8 +57,8 @@ module Expenses
     end
 
     # Evolved so they count as moving on for projection.current?.
-    evolve(E::ExpenseFiled) { |_state, _evt| nil }
-    evolve(E::ExpenseVoided) { |_state, _evt| nil }
+    evolve(E::Filed) { |_state, _evt| nil }
+    evolve(E::Voided) { |_state, _evt| nil }
     evolve(E::Discarded) { |_state, _evt| nil }
 
     # New figures, whatever they came with (redrafted: its document read

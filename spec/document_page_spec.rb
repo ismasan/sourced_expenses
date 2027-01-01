@@ -120,7 +120,7 @@ module Documents
       it 'lists its events, newest first' do
         body = at(*scan)
 
-        expect(body).to include('id="history"', 'Live', 'document_uploaded', 'scanning.cleaning', 'extraction_recorded',
+        expect(body).to include('id="history"', 'Live', 'document_uploaded', 'scanning.cleaning', 'checking_extraction',
                                 'description: Café Central - Lunch', 'initial → queued', 'queued → scanning')
         expect(body.index('text_cleaned')).to be < body.index('document_uploaded')
       end
@@ -134,13 +134,13 @@ module Documents
 
       it 'travels to a past step, frozen and not listening' do
         at(*scan)
-        get "/documents/#{document_id}/at/3"
-        expect(last_response.body).to include('Step 3 of', 'Waiting to be read…')
+        get "/documents/#{document_id}/at/2"
+        expect(last_response.body).to include('Step 2 of', 'Waiting to be read…')
 
-        get "/documents/#{document_id}/at/4"
+        get "/documents/#{document_id}/at/3"
         body = last_response.body
         expect(last_response.status).to eq(200)
-        expect(body).to include('Step 4 of', 'Back to live', 'Preparing the file…', 'record-page__frozen')
+        expect(body).to include('Step 3 of', 'Back to live', 'Preparing the file…', 'record-page__frozen')
         expect(stream_channels(body)).to eq(%w[system.>])
       end
 

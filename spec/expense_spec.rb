@@ -320,11 +320,11 @@ module Expenses
         it 'is filed as its source has it, its category and VAT treatment confirmed, nothing attached' do
           doc = expense(imported).context
 
-          data = [ExpenseImported, CategoryChosen, VatTreatmentConfirmed, ExpenseFiled]
+          data = [ExpenseImported, CategoryChosen, VatTreatmentConfirmed, Filed]
           expect(imported.map(&:class).select { data.include?(it) }).to eq(data)
 
           expect(value(imported)).to eq(Filed)
-          expect(imported.map(&:class)).to include(ExpenseImported, ExpenseFiled)
+          expect(imported.map(&:class)).to include(ExpenseImported, Filed)
           expect(imported.map(&:class)).not_to include(ExpenseDrafted, ExpenseEntered, DocumentAttached)
           expect(doc.filed).to eq(import_form(untaxed_cents: nil))
           expect(doc).to have_attributes(imported?: true, source: 'freeagent', external_id: '123', document?: false,
@@ -339,7 +339,7 @@ module Expenses
             doc = expense(incomplete).context
 
             expect(value(incomplete)).to eq(reviewing), missing.inspect
-            expect(incomplete.map(&:class)).not_to include(ExpenseFiled)
+            expect(incomplete.map(&:class)).not_to include(Filed)
             expect(doc.category_chosen?).to be(false)
           end
           doc = expense(imported(vat_treatment: nil)).context
@@ -359,7 +359,7 @@ module Expenses
         it 'confirms again only what changed there' do
           changed = imported(given: imported, net_price_cents: 2500)
 
-          expect(changed.drop(imported.size).map(&:class)).to eq([ImportedExpenseChanged, ExpenseFiled])
+          expect(changed.drop(imported.size).map(&:class)).to eq([ImportedExpenseChanged, Filed])
         end
 
         it 'changes nothing imported the same again' do
@@ -373,7 +373,7 @@ module Expenses
           doc = expense(changed).context
 
           expect(changed.drop(corrected.size).map(&:class))
-            .to eq([ImportedExpenseChanged, CategoryChosen, VatTreatmentConfirmed, ExpenseFiled])
+            .to eq([ImportedExpenseChanged, CategoryChosen, VatTreatmentConfirmed, Filed])
           expect(value(changed)).to eq(Filed)
           expect(doc.filed).to eq(import_form(net_price_cents: 9900).merge(untaxed_cents: nil))
           expect(doc).to have_attributes(category: 'sundries', category_chosen?: true, vat_treatment: 'no_vat')
@@ -396,7 +396,7 @@ module Expenses
           changed = imported(given:)
           doc = expense(changed).context
 
-          expect(changed.drop(given.size).map(&:class)).to include(ImportedExpenseChanged, ExpenseFiled)
+          expect(changed.drop(given.size).map(&:class)).to include(ImportedExpenseChanged, Filed)
           expect(value(changed)).to eq(Filed)
           expect(doc).to have_attributes(category: 'accommodation_and_meals', category_chosen?: true,
                                          vat_treatment: 'domestic', vat_treatment_confirmed?: true)

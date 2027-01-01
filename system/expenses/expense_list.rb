@@ -185,13 +185,14 @@ module Expenses
       row&.merge(JSON_COLUMNS.to_h { [it, JSON.parse(row[it])] })
     end
 
-    Expense.transition_classes.each do |klass|
-      evolve klass do |row, evt|
-        row[:expense_id] = evt.payload.expense_id
-        row[:machine] = (row[:machine] - evt.transition.exited) | evt.transition.entered
-        row[:updated_at] = evt.created_at
-      end
+    # Where it is now. A state with data to keep has an evolve block of its
+    # own, below, that starts with this: a class has only one.
+    MOVE = proc do |row, evt|
+      row[:expense_id] = evt.payload.expense_id
+      row[:machine] = (row[:machine] - evt.transition.exited) | evt.transition.entered
+      row[:updated_at] = evt.created_at
     end
+    Expense.transition_classes.each { |state| evolve state, &MOVE }
 
     # Its figures, drafted, redrafted (its document read again), entered or
     # imported (or changed at its source while in review): what they say,
@@ -223,7 +224,8 @@ module Expenses
       row[:document_id] = evt.payload.document_id
     end
 
-    evolve Expense::ExpenseFiled do |row, evt|
+    evolve Expense::Filed do |row, evt|
+      instance_exec(row, evt, &MOVE)
       row.merge!(
         description: evt.payload.description,
         total_cents: evt.payload.net_price_cents + evt.payload.tax_amount_cents,
