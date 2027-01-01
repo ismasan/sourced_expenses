@@ -1,7 +1,8 @@
 # frozen_string_literal: true
 
 module UI
-  # The home page: upload receipts and invoices, the documents being read
+  # The home page: upload receipts and invoices, what's left of the staff
+  # entertaining allowance (CategoryAllowance), the documents being read
   # (BeingRead), and what's waiting for a person (NeedsYou: expenses to
   # review, documents that couldn't be read), all live, so an upload is
   # followed here until its expense is ready to review. Every expense is on
@@ -28,6 +29,7 @@ module UI
 
     on Expenses::Ledger::Projected do |_evt|
       browser.patch_elements UI::Components::LedgerTotal.current
+      browser.patch_elements UI::Components::CategoryAllowance.current('staff_entertaining')
     end
 
     # Every document's and expense's channel: the lists follow them all.
@@ -53,6 +55,7 @@ module UI
           render UI::Components::LedgerTotal.current
         end
         render UI::Components::UploadForm.new
+        render UI::Components::CategoryAllowance.current('staff_entertaining')
         render UI::Components::BeingRead.load
         render @needs_you
       end

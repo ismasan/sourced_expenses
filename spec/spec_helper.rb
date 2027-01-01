@@ -159,6 +159,10 @@ Sidereal.config.config!('reporting_currency') { 'GBP' }
 # And file in the Netherlands, as their (Dutch) receipts are, whatever
 # FILING_COUNTRY says.
 Sidereal.config.config!('expenses.filing_country') { 'NL' }
+# Fiscal years start on 6 April, whatever FISCAL_YEAR_START says.
+Sidereal.config.config!('fiscal_year') { Expenses::FiscalYear.new('04-06') }
+# Two staff, whatever STAFF_COUNT says.
+Sidereal.config.config!('staff_count') { 2 }
 Sidereal.config.build!
 
 Sequel.extension :migration

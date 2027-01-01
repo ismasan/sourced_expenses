@@ -1,0 +1,20 @@
+/* What's left of a category's cap this fiscal year: the figure big, a bar
+   of what's spent, and the dates it covers. As wide as its place allows,
+   up to a card's width. */
+.allowance {
+  max-width: 20rem;
+  margin: 0 0 2rem;
+  padding: 1rem 1.15rem;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+}
+.allowance__title { margin: 0; font-size: 0.95rem; font-weight: 700; }
+.allowance__title a { color: var(--ink-2); text-decoration: none; }
+.allowance__title a:hover { color: var(--ink); text-decoration: underline; }
+.allowance__amount { margin: 0; font-size: 1.75rem; font-weight: 900; letter-spacing: -0.02em; line-height: 1.15; }
+.allowance__left { font-size: 1rem; font-weight: 700; letter-spacing: 0; }
+.allowance__bar { height: 0.5rem; margin: 0.6rem 0 0.5rem; overflow: hidden; background: var(--rule); border-radius: var(--radius); }
+.allowance__spent { height: 100%; background: var(--ink); }
+.allowance__note { margin: 0; font-size: 0.9rem; color: var(--ink-2); }
+.allowance--over .allowance__amount { color: var(--problem); }
+.allowance--over .allowance__spent { background: var(--problem); }

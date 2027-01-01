@@ -74,6 +74,7 @@ class App < Sidereal::App
   component UI::Components::MessageTrail
   component UI::Components::LedgerTotal
   component UI::Components::MonthChart
+  component UI::Components::CategoryAllowance
 
   page UI::WelcomePage
   page UI::ExpensesPage

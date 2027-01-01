@@ -168,6 +168,8 @@ Requires ImageMagick (`brew install imagemagick`). `bin/dev` reloads on change i
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, … | — | Each provider's credentials, named after its RubyLLM settings (env or `.env`) |
 | `REPORTING_CURRENCY` | `GBP` | Currency totals are in |
 | `FILING_COUNTRY` | `GB` | Decides VAT treatment |
+| `FISCAL_YEAR_START` | `04-06` | The day (MM-DD) fiscal years start on, for category allowances (`Expenses::CAPS`) |
+| `STAFF_COUNT` | `2` | How many staff, directors included: multiplies the allowances that are per head |
 | `SCAN_TIMEOUT` | `10m` | Scan gives up after this |
 | `EXCHANGE_RATES_URL` | Frankfurter | Alternative Frankfurter instance |
 | `SIDEREAL_SECRET` | `storage/secret.txt`, which the first boot creates | The master secret Sidereal derives the session cookie's key and the live-updates URL signer's from. Set it (64 bytes or more, `bin/sid secret` makes one) when `storage/` doesn't survive deploys or the app runs on several machines: the same in every process and across deploys. Changing it logs everyone out |

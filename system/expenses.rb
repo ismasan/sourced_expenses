@@ -65,6 +65,13 @@ module Expenses
     'sundries' => ['Sundries', 'Business costs that fit none of the other categories, including workwear and protective clothing']
   }.freeze
 
+  # The most that can be spent in a category each fiscal year, VAT included,
+  # for those with a limit: in all, or for each member of staff (per_head).
+  # See Expenses::Allowance for what's left of it.
+  CAPS = {
+    'staff_entertaining' => { cents: 150_00, currency: 'GBP', per_head: true }
+  }.freeze
+
   # A category's name for people: the baseline's, or else the one it came
   # with (CategoryList), or else its key, made readable.
   def self.category_label(key) = CATEGORIES.dig(key, 0) || CategoryList.label(key) || key.to_s.tr('_', ' ').capitalize
